@@ -6,7 +6,7 @@ RUN mkdir src && echo "fn main() {}" > src/main.rs && cargo build --release && r
 
 COPY src ./src
 COPY migrations ./migrations
-RUN rm -f target/release/jibun-backend target/release/deps/jibun_backend* && cargo build --release
+RUN touch src/main.rs && rm -rf target/release/.fingerprint/jibun-backend-* && cargo build --release
 
 FROM debian:bookworm-slim
 RUN apt-get update \
