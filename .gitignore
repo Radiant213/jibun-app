@@ -1,0 +1,12 @@
+.env
+.env.prod
+backend/.env
+web/.env
+Jibun API Keys.txt
+*.key
+
+backend/target/
+web/node_modules/
+web/dist/
+_reference/node_modules/
+_reference/.next/

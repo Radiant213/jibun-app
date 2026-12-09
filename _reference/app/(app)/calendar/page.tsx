@@ -1,0 +1,288 @@
+"use client";
+
+import { useState } from "react";
+import { CalendarPlus, ChevronLeft, ChevronRight, Trash2 } from "lucide-react";
+import { PageHeader } from "@/components/ui";
+import { useStore } from "@/lib/useStore";
+import type { CalendarEvent, DayLog, Task } from "@/lib/types";
+import {
+  DAYS_LONG, MONTHS, STATUS_CLASS, STATUS_LABEL, cn, countdownLabel, dateKey, daysLeft, statusOf, streakOf, uid,
+  type DayStatus,
+} from "@/lib/utils";
+
+const WEEK = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
+const LEGEND: DayStatus[] = ["workout", "snbt", "both", "rest", "none"];
+
+export default function CalendarPage() {
+  const [logs, setLogs, ready] = useStore<Record<string, DayLog>>("logs", {});
+  const [tasks, , tReady] = useStore<Task[]>("tasks", []);
+  const [events, setEvents, eReady] = useStore<CalendarEvent[]>("events", []);
+  const [cursor, setCursor] = useState<{ y: number; m: number } | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [form, setForm] = useState({ time: "", title: "", note: "" });
+
+  if (!ready || !tReady || !eReady) return <div className="h-64" />;
+
+  const now = new Date();
+  const todayKey = dateKey(now);
+  const { y, m } = cursor ?? { y: now.getFullYear(), m: now.getMonth() };
+  const sel = selected ?? todayKey;
+
+  const offset = (new Date(y, m, 1).getDay() + 6) % 7; // minggu mulai Senin
+  const total = new Date(y, m + 1, 0).getDate();
+  const cells: (number | null)[] = [
+    ...Array<null>(offset).fill(null),
+    ...Array.from({ length: total }, (_, i) => i + 1),
+  ];
+
+  const move = (delta: number) => {
+    const d = new Date(y, m + delta, 1);
+    setCursor({ y: d.getFullYear(), m: d.getMonth() });
+  };
+
+  const selLog: DayLog = logs[sel] ?? { workout: false, snbt: false };
+  const update = (patch: Partial<DayLog>) => setLogs({ ...logs, [sel]: { ...selLog, ...patch } });
+
+  // statistik bulan ini
+  let w = 0, s = 0, both = 0;
+  for (let d = 1; d <= total; d++) {
+    const l = logs[dateKey(new Date(y, m, d))];
+    if (l?.workout) w++;
+    if (l?.snbt) s++;
+    if (l?.workout && l?.snbt) both++;
+  }
+
+  // heatmap 20 minggu terakhir
+  const weeks = 20;
+  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7));
+  const start = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() - (weeks - 1) * 7);
+
+  const selTasks = tasks.filter((t) => t.deadline.slice(0, 10) === sel);
+  const selEvents = events
+    .filter((ev) => ev.date === sel)
+    .sort((a, b) => (a.time || "99:99").localeCompare(b.time || "99:99"));
+  const selDate = new Date(sel + "T00:00:00");
+
+  const addEvent = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!form.title.trim()) return;
+    setEvents([
+      ...events,
+      {
+        id: uid(),
+        date: sel,
+        time: form.time || undefined,
+        title: form.title.trim(),
+        note: form.note.trim() || undefined,
+      },
+    ]);
+    setForm({ time: "", title: "", note: "" });
+  };
+
+  return (
+    <>
+      <PageHeader title="Kalender progres" subtitle="Klik tanggal untuk check-in habit atau tambah jadwal & meeting." />
+
+      <div className="grid gap-4 lg:grid-cols-3">
+        <section className="card lg:col-span-2">
+          <div className="mb-4 flex items-center justify-between">
+            <h2 className="text-xl font-semibold">{MONTHS[m]} {y}</h2>
+            <div className="flex gap-1">
+              <button className="btn btn-ghost px-2" onClick={() => move(-1)} aria-label="Bulan sebelumnya"><ChevronLeft size={18} /></button>
+              <button className="btn btn-ghost" onClick={() => { setCursor(null); setSelected(null); }}>Hari ini</button>
+              <button className="btn btn-ghost px-2" onClick={() => move(1)} aria-label="Bulan berikutnya"><ChevronRight size={18} /></button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-7 gap-1.5 text-center text-xs text-muted">
+            {WEEK.map((d) => <div key={d} className="pb-1">{d}</div>)}
+            {cells.map((d, i) => {
+              if (d === null) return <div key={`e${i}`} />;
+              const key = dateKey(new Date(y, m, d));
+              const st = statusOf(logs[key]);
+              const hasEvent = events.some((ev) => ev.date === key);
+              const hasTask = tasks.some((t) => t.deadline.slice(0, 10) === key && t.status !== "done");
+              return (
+                <button
+                  key={key}
+                  onClick={() => setSelected(key)}
+                  className={cn(
+                    "relative flex aspect-square flex-col items-center justify-center rounded-xl text-sm font-semibold transition-shadow",
+                    STATUS_CLASS[st],
+                    key === todayKey && "ring-2 ring-ink ring-offset-2",
+                    key === sel && "outline outline-2 outline-offset-2 outline-ink",
+                  )}
+                >
+                  <span>{d}</span>
+                  {(hasEvent || hasTask) && (
+                    <span className="mt-0.5 flex gap-0.5">
+                      {hasEvent && (
+                        <span
+                          className={cn(
+                            "h-1.5 w-1.5 rounded-full",
+                            st === "workout" || st === "snbt" ? "bg-white" : "bg-ink",
+                          )}
+                          title="Ada jadwal"
+                        />
+                      )}
+                      {hasTask && (
+                        <span
+                          className="h-1.5 w-1.5 rounded-full bg-danger"
+                          title="Ada deadline tugas"
+                        />
+                      )}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <ul className="mt-5 flex flex-wrap gap-x-4 gap-y-2 text-xs text-muted">
+            {LEGEND.map((k) => (
+              <li key={k} className="flex items-center gap-1.5">
+                <span className={cn("h-3.5 w-3.5 rounded", STATUS_CLASS[k], k === "none" ? "border border-line" : "")} />
+                {STATUS_LABEL[k]}
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <div className="space-y-4">
+          <section className="card">
+            <h2 className="text-lg font-semibold">
+              {DAYS_LONG[selDate.getDay()]}, {selDate.getDate()} {MONTHS[selDate.getMonth()]} {selDate.getFullYear()}
+            </h2>
+            <div className="mt-3 grid gap-2">
+              <button
+                className={cn("btn", selLog.workout ? "bg-leaf text-white" : "btn-ghost")}
+                onClick={() => update({ workout: !selLog.workout, rest: false })}
+                aria-pressed={selLog.workout}
+              >
+                {selLog.workout ? "Workout selesai" : "Tandai workout"}
+              </button>
+              <button
+                className={cn("btn", selLog.snbt ? "bg-sky text-white" : "btn-ghost")}
+                onClick={() => update({ snbt: !selLog.snbt, rest: false })}
+                aria-pressed={selLog.snbt}
+              >
+                {selLog.snbt ? "SNBT selesai" : "Tandai belajar SNBT"}
+              </button>
+              <button
+                className={cn("btn", selLog.rest && !selLog.workout && !selLog.snbt ? "bg-rest" : "btn-ghost")}
+                onClick={() => update({ rest: !selLog.rest, workout: false, snbt: false })}
+                aria-pressed={!!selLog.rest}
+              >
+                Hari istirahat
+              </button>
+            </div>
+
+            <h3 className="mb-2 mt-5 text-sm font-semibold">Jadwal &amp; agenda tanggal ini</h3>
+            {selEvents.length === 0 ? (
+              <p className="text-sm text-muted">Belum ada jadwal di tanggal ini.</p>
+            ) : (
+              <ul className="mb-3 space-y-1.5 text-sm">
+                {selEvents.map((ev) => (
+                  <li key={ev.id} className="flex items-start justify-between gap-2 rounded-lg bg-paper px-3 py-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        {ev.time && <span className="font-display text-xs font-bold tabular-nums text-sky">{ev.time}</span>}
+                        <span className="font-medium">{ev.title}</span>
+                      </div>
+                      {ev.note && <p className="mt-0.5 text-xs text-muted">{ev.note}</p>}
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-danger shrink-0 px-1.5 py-1"
+                      onClick={() => setEvents(events.filter((x) => x.id !== ev.id))}
+                      aria-label="Hapus jadwal"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <form onSubmit={addEvent} className="mt-2 space-y-2 rounded-xl border border-line bg-paper/50 p-3">
+              <div className="grid grid-cols-3 gap-2">
+                <input
+                  type="time"
+                  aria-label="Jam jadwal (opsional)"
+                  className="input"
+                  value={form.time}
+                  onChange={(e) => setForm({ ...form, time: e.target.value })}
+                />
+                <input
+                  className="input col-span-2"
+                  aria-label="Nama jadwal atau meeting"
+                  placeholder="mis. Meeting proyek"
+                  value={form.title}
+                  onChange={(e) => setForm({ ...form, title: e.target.value })}
+                />
+              </div>
+              <input
+                className="input"
+                aria-label="Catatan jadwal (opsional)"
+                placeholder="Catatan / lokasi / link (opsional)"
+                value={form.note}
+                onChange={(e) => setForm({ ...form, note: e.target.value })}
+              />
+              <button className="btn btn-primary w-full py-1.5 text-xs" disabled={!form.title.trim()}>
+                <CalendarPlus size={14} /> Tambah ke tanggal ini
+              </button>
+            </form>
+
+            <h3 className="mb-2 mt-5 text-sm font-semibold">Deadline tanggal ini</h3>
+            {selTasks.length === 0 ? (
+              <p className="text-sm text-muted">Tidak ada deadline.</p>
+            ) : (
+              <ul className="space-y-1.5 text-sm">
+                {selTasks.map((t) => (
+                  <li key={t.id} className="flex justify-between gap-2 rounded-lg bg-paper px-3 py-1.5">
+                    <span className={t.status === "done" ? "line-through text-muted" : ""}>{t.title}</span>
+                    <span className="text-xs font-bold text-muted">{countdownLabel(daysLeft(t.deadline))}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className="card">
+            <h2 className="mb-3 text-lg font-semibold">Bulan ini</h2>
+            <dl className="grid grid-cols-3 gap-2 text-center">
+              <div className="rounded-xl bg-leaf/10 p-2"><dd className="font-display text-2xl font-bold">{w}</dd><dt className="text-xs text-muted">Workout</dt></div>
+              <div className="rounded-xl bg-sky/10 p-2"><dd className="font-display text-2xl font-bold">{s}</dd><dt className="text-xs text-muted">SNBT</dt></div>
+              <div className="rounded-xl bg-gold/20 p-2"><dd className="font-display text-2xl font-bold">{both}</dd><dt className="text-xs text-muted">Kombo</dt></div>
+            </dl>
+            <p className="mt-3 text-sm text-muted">Beruntun saat ini: <b className="text-ink">{streakOf(logs)} hari</b></p>
+          </section>
+        </div>
+      </div>
+
+      <section className="card mt-4">
+        <h2 className="mb-3 text-lg font-semibold">20 minggu terakhir</h2>
+        <div className="overflow-x-auto">
+          <div className="flex w-max gap-1">
+            {Array.from({ length: weeks }, (_, wk) => (
+              <div key={wk} className="flex flex-col gap-1">
+                {Array.from({ length: 7 }, (_, r) => {
+                  const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + wk * 7 + r);
+                  if (d > now) return <span key={r} className="h-4 w-4" />;
+                  const key = dateKey(d);
+                  return (
+                    <span
+                      key={r}
+                      title={`${key} — ${STATUS_LABEL[statusOf(logs[key])]}`}
+                      className={cn("h-4 w-4 rounded-[4px]", statusOf(logs[key]) === "none" ? "bg-line/60" : STATUS_CLASS[statusOf(logs[key])])}
+                    />
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+    </>
+  );
+}

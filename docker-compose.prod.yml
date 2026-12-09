@@ -1,0 +1,52 @@
+networks:
+  jibun-net:
+    driver: bridge
+  proxy-net:
+    external: true
+
+services:
+  jibun-db:
+    container_name: jibun-db
+    image: postgres:16-alpine
+    restart: unless-stopped
+    env_file:
+      - .env.prod
+    volumes:
+      - jibun_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-jibun} -d $${POSTGRES_DB:-jibun_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - jibun-net
+
+  jibun-backend:
+    container_name: jibun-backend
+    build:
+      context: ./backend
+    restart: unless-stopped
+    env_file:
+      - .env.prod
+    depends_on:
+      jibun-db:
+        condition: service_healthy
+    networks:
+      - jibun-net
+
+  jibun-web:
+    container_name: jibun-web
+    build:
+      context: ./web
+      args:
+        VITE_API_URL: ${VITE_API_URL}
+        VITE_GOOGLE_CLIENT_ID: ${VITE_GOOGLE_CLIENT_ID}
+    restart: unless-stopped
+    depends_on:
+      - jibun-backend
+    networks:
+      - jibun-net
+      - proxy-net
+
+volumes:
+  jibun_pgdata:

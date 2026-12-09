@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: jibun_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: jibun
+      POSTGRES_PASSWORD: jibun_password
+      POSTGRES_DB: jibun_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - jibun_pgdata:/var/lib/postgresql/data
+
+volumes:
+  jibun_pgdata:
