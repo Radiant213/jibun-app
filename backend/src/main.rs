@@ -4,11 +4,13 @@ mod email;
 mod gamification;
 mod handlers;
 mod models;
+mod modules;
+mod social;
 mod wellness;
 
 use axum::{
     http::{header, HeaderValue, Method},
-    routing::{delete, get, post},
+    routing::{delete, get, patch, post},
     Router,
 };
 use tower_http::cors::CorsLayer;
@@ -51,19 +53,29 @@ async fn main() {
 
     let cors = CorsLayer::new()
         .allow_origin(allowed_origins)
-        .allow_methods([Method::GET, Method::POST, Method::DELETE, Method::OPTIONS])
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+            Method::OPTIONS,
+        ])
         .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION]);
 
     let app = Router::new()
         .route("/api/health", get(handlers::health_check))
-        // Auth & Google Calendar
+        // Auth, Profile & Google Calendar
         .route("/api/auth/register", post(handlers::register))
         .route("/api/auth/login", post(handlers::login))
         .route("/api/auth/google", post(handlers::google_auth))
         .route("/api/auth/forgot-password", post(handlers::forgot_password))
         .route("/api/auth/reset-password", post(handlers::reset_password))
         .route("/api/auth/me", get(handlers::me))
+        .route("/api/auth/profile", patch(handlers::update_profile))
+        .route("/api/calendar/connect", post(handlers::connect_google_calendar))
         .route("/api/calendar/today", get(handlers::calendar_today))
+        .route("/api/calendar/events", get(handlers::calendar_events))
         // Habits
         .route(
             "/api/habits",
@@ -88,16 +100,104 @@ async fn main() {
             "/api/home-resets/:id/toggle",
             post(wellness::toggle_home_reset),
         )
-        // Focus Shield
-        .route("/api/focus-shield", get(wellness::get_focus_shield))
+        // Focus Shield (Multi-Tracker)
         .route(
-            "/api/focus-shield/reset",
-            post(wellness::reset_focus_shield),
+            "/api/focus-shield",
+            get(wellness::get_focus_shields).post(wellness::create_focus_shield),
+        )
+        .route(
+            "/api/focus-shield/:id",
+            delete(wellness::delete_focus_shield),
+        )
+        .route(
+            "/api/focus-shield/:id/reset",
+            post(wellness::reset_focus_shield_by_id),
         )
         .route("/api/focus-shield/urge", post(wellness::log_focus_urge))
         // Health & Daily Check-in
         .route("/api/health/summary", get(wellness::get_health_summary))
         .route("/api/health/checkin", post(wellness::upsert_health_checkin))
+        // Tasks, Goals, Schedules, Notes, Transactions, Focus Sessions, Workouts
+        .route(
+            "/api/tasks",
+            get(modules::list_tasks).post(modules::create_task),
+        )
+        .route(
+            "/api/tasks/:id",
+            patch(modules::update_task)
+                .put(modules::update_task)
+                .delete(modules::delete_task),
+        )
+        .route(
+            "/api/goals",
+            get(modules::list_goals).post(modules::create_goal),
+        )
+        .route(
+            "/api/goals/:id",
+            patch(modules::update_goal)
+                .put(modules::update_goal)
+                .delete(modules::delete_goal),
+        )
+        .route(
+            "/api/schedules",
+            get(modules::list_schedules).post(modules::create_schedule),
+        )
+        .route(
+            "/api/schedules/:id",
+            patch(modules::update_schedule)
+                .put(modules::update_schedule)
+                .delete(modules::delete_schedule),
+        )
+        .route(
+            "/api/notes",
+            get(modules::list_notes).post(modules::create_note),
+        )
+        .route(
+            "/api/notes/:id",
+            patch(modules::update_note)
+                .put(modules::update_note)
+                .delete(modules::delete_note),
+        )
+        .route(
+            "/api/transactions",
+            get(modules::list_transactions).post(modules::create_transaction),
+        )
+        .route(
+            "/api/transactions/:id",
+            patch(modules::update_transaction)
+                .put(modules::update_transaction)
+                .delete(modules::delete_transaction),
+        )
+        .route(
+            "/api/focus-sessions",
+            get(modules::list_focus_sessions).post(modules::create_focus_session),
+        )
+        .route(
+            "/api/focus-sessions/:id",
+            patch(modules::update_focus_session)
+                .put(modules::update_focus_session)
+                .delete(modules::delete_focus_session),
+        )
+        .route(
+            "/api/workouts",
+            get(modules::list_workouts).post(modules::create_workout),
+        )
+        .route(
+            "/api/workouts/:id",
+            patch(modules::update_workout)
+                .put(modules::update_workout)
+                .delete(modules::delete_workout),
+        )
+        // Social
+        .route("/api/social/search", get(social::search_users))
+        .route("/api/social/friends/request", post(social::request_friend))
+        .route(
+            "/api/social/friends/:id/accept",
+            post(social::accept_friend),
+        )
+        .route("/api/social/friends/:id", delete(social::delete_friend))
+        .route("/api/social/overview", get(social::social_overview))
+        .route("/api/social/nudge/:friend_id", post(social::nudge_friend))
         .with_state(state)
         .layer(cors);
 

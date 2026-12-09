@@ -14,8 +14,9 @@ use crate::{
     gamification,
     handlers::{internal_error, ApiError},
     models::{
-        CreateHomeResetPayload, CreateProtocolPayload, CreateUrgePayload, DailyCheckin,
-        FocusShieldResponse, HealthSummaryResponse, HomeResetItem, ProtocolItem, ProtocolsResponse,
+        CreateFocusShieldPayload, CreateHomeResetPayload, CreateProtocolPayload,
+        CreateUrgePayload, DailyCheckin, FocusShieldListResponse, FocusShieldTracker,
+        HealthSummaryResponse, HomeResetItem, ProtocolItem, ProtocolsResponse,
         ResetFocusShieldPayload, ToggleStatusResponse, UpsertHealthPayload, UrgeLog,
     },
 };
@@ -26,6 +27,17 @@ struct FocusShieldRow {
     label: String,
     started_at: DateTime<Utc>,
     best_days: i32,
+}
+
+fn to_tracker(row: FocusShieldRow) -> FocusShieldTracker {
+    let current_days = (Utc::now() - row.started_at).num_days().max(0);
+    FocusShieldTracker {
+        id: row.id,
+        label: row.label,
+        started_at: row.started_at,
+        current_days,
+        best_days: row.best_days.max(current_days as i32),
+    }
 }
 
 fn current_wib_mode() -> &'static str {
@@ -385,25 +397,34 @@ pub async fn toggle_home_reset(
     }))
 }
 
-// --- FOCUS SHIELD ---
+// --- FOCUS SHIELD (MULTI-TRACKER) ---
 
-async fn load_focus_shield_state(
-    state: &AppState,
-    user_id: Uuid,
-) -> Result<FocusShieldResponse, ApiError> {
-    sqlx::query("INSERT INTO focus_shields (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING")
-        .bind(user_id)
-        .execute(&state.db)
-        .await
-        .map_err(internal_error)?;
-
-    let row = sqlx::query_as::<_, FocusShieldRow>(
-        "SELECT id, label, started_at, best_days FROM focus_shields WHERE user_id = $1",
+pub async fn get_focus_shields(
+    auth: AuthUser,
+    State(state): State<AppState>,
+) -> Result<Json<FocusShieldListResponse>, ApiError> {
+    let mut rows = sqlx::query_as::<_, FocusShieldRow>(
+        "SELECT id, label, started_at, best_days FROM focus_shields WHERE user_id = $1 ORDER BY started_at ASC",
     )
-    .bind(user_id)
-    .fetch_one(&state.db)
+    .bind(auth.user_id)
+    .fetch_all(&state.db)
     .await
     .map_err(internal_error)?;
+
+    if rows.is_empty() {
+        let default_row = sqlx::query_as::<_, FocusShieldRow>(
+            r#"
+            INSERT INTO focus_shields (user_id, label)
+            VALUES ($1, 'Full Clean Streak')
+            RETURNING id, label, started_at, best_days
+            "#,
+        )
+        .bind(auth.user_id)
+        .fetch_one(&state.db)
+        .await
+        .map_err(internal_error)?;
+        rows.push(default_row);
+    }
 
     let recent_urges = sqlx::query_as::<_, UrgeLog>(
         r#"
@@ -414,63 +435,119 @@ async fn load_focus_shield_state(
         LIMIT 20
         "#,
     )
-    .bind(user_id)
+    .bind(auth.user_id)
     .fetch_all(&state.db)
     .await
     .map_err(internal_error)?;
 
-    let current_days = (Utc::now() - row.started_at).num_days().max(0);
+    let trackers = rows.into_iter().map(to_tracker).collect();
 
-    Ok(FocusShieldResponse {
-        id: row.id,
-        label: row.label,
-        started_at: row.started_at,
-        current_days,
-        best_days: row.best_days.max(current_days as i32),
+    Ok(Json(FocusShieldListResponse {
+        trackers,
         recent_urges,
-    })
+    }))
 }
 
-pub async fn get_focus_shield(
+pub async fn create_focus_shield(
     auth: AuthUser,
     State(state): State<AppState>,
-) -> Result<Json<FocusShieldResponse>, ApiError> {
-    let data = load_focus_shield_state(&state, auth.user_id).await?;
-    Ok(Json(data))
+    Json(payload): Json<CreateFocusShieldPayload>,
+) -> Result<(StatusCode, Json<FocusShieldTracker>), ApiError> {
+    let label = payload.label.trim();
+    if label.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Label tracker tidak boleh kosong" })),
+        ));
+    }
+
+    let row = sqlx::query_as::<_, FocusShieldRow>(
+        r#"
+        INSERT INTO focus_shields (user_id, label)
+        VALUES ($1, $2)
+        RETURNING id, label, started_at, best_days
+        "#,
+    )
+    .bind(auth.user_id)
+    .bind(label)
+    .fetch_one(&state.db)
+    .await
+    .map_err(internal_error)?;
+
+    Ok((StatusCode::CREATED, Json(to_tracker(row))))
 }
 
-pub async fn reset_focus_shield(
+pub async fn reset_focus_shield_by_id(
     auth: AuthUser,
     State(state): State<AppState>,
+    Path(shield_id): Path<Uuid>,
     Json(payload): Json<ResetFocusShieldPayload>,
-) -> Result<Json<FocusShieldResponse>, ApiError> {
-    let current = load_focus_shield_state(&state, auth.user_id).await?;
-    let elapsed_days = current.current_days.max(0) as i32;
+) -> Result<Json<FocusShieldTracker>, ApiError> {
+    let existing = sqlx::query_as::<_, FocusShieldRow>(
+        "SELECT id, label, started_at, best_days FROM focus_shields WHERE id = $1 AND user_id = $2",
+    )
+    .bind(shield_id)
+    .bind(auth.user_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(internal_error)?;
+
+    let Some(existing) = existing else {
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "Tracker Focus Shield tidak ditemukan" })),
+        ));
+    };
+
+    let elapsed_days = (Utc::now() - existing.started_at).num_days().max(0) as i32;
     let next_label = payload
         .label
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or(&current.label);
+        .unwrap_or(&existing.label);
 
-    sqlx::query(
+    let updated = sqlx::query_as::<_, FocusShieldRow>(
         r#"
         UPDATE focus_shields
         SET best_days = GREATEST(best_days, $1),
             started_at = NOW(),
             label = $2
-        WHERE user_id = $3
+        WHERE id = $3 AND user_id = $4
+        RETURNING id, label, started_at, best_days
         "#,
     )
     .bind(elapsed_days)
     .bind(next_label)
+    .bind(shield_id)
     .bind(auth.user_id)
-    .execute(&state.db)
+    .fetch_one(&state.db)
     .await
     .map_err(internal_error)?;
 
-    let updated = load_focus_shield_state(&state, auth.user_id).await?;
-    Ok(Json(updated))
+    Ok(Json(to_tracker(updated)))
+}
+
+pub async fn delete_focus_shield(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Path(shield_id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let result = sqlx::query("DELETE FROM focus_shields WHERE id = $1 AND user_id = $2")
+        .bind(shield_id)
+        .bind(auth.user_id)
+        .execute(&state.db)
+        .await
+        .map_err(internal_error)?;
+
+    if result.rows_affected() == 0 {
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "Tracker Focus Shield tidak ditemukan" })),
+        ));
+    }
+
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn log_focus_urge(

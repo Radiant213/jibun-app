@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useGoogleLogin } from "@react-oauth/google";
-import { googleLogin, setAuthSession } from "../lib/api";
+import { googleLogin } from "../lib/api";
+import { useAuth } from "../lib/AuthContext";
 
 export default function GoogleButton({ label = "Lanjutkan dengan Google", onError }) {
   const navigate = useNavigate();
+  const { applySession } = useAuth();
   const [loading, setLoading] = useState(false);
 
   const login = useGoogleLogin({
@@ -15,7 +17,7 @@ export default function GoogleButton({ label = "Lanjutkan dengan Google", onErro
       onError?.("");
       try {
         const data = await googleLogin(codeResponse.code);
-        setAuthSession(data.token, data.user);
+        applySession(data.token, data.user);
         navigate("/", { replace: true });
       } catch (err) {
         onError?.(err.message || "Gagal login dengan Google.");

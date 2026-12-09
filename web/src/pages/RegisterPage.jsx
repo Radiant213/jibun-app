@@ -3,10 +3,12 @@ import { Link, useNavigate } from "react-router-dom";
 import { Eye, EyeOff, Lock, Mail, ShieldCheck, User } from "lucide-react";
 import AuthLayout from "../components/AuthLayout";
 import GoogleButton from "../components/GoogleButton";
-import { registerUser, setAuthSession } from "../lib/api";
+import { registerUser } from "../lib/api";
+import { useAuth } from "../lib/AuthContext";
 
 export default function RegisterPage() {
   const navigate = useNavigate();
+  const { applySession } = useAuth();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -20,7 +22,7 @@ export default function RegisterPage() {
     setError("");
     try {
       const data = await registerUser({ name, email, password });
-      setAuthSession(data.token, data.user);
+      applySession(data.token, data.user);
       navigate("/", { replace: true });
     } catch (err) {
       setError(err.message || "Gagal mendaftar. Coba lagi.");
@@ -122,7 +124,7 @@ export default function RegisterPage() {
 
         <p className="text-center text-xs text-muted">
           Sudah punya akun?{" "}
-          <Link to="/login" className="font-semibold text-pink-600 hover:underline dark:text-pink-400">
+          <Link to="/login" className="font-semibold text-brand hover:underline dark:text-coral">
             Masuk di sini
           </Link>
         </p>

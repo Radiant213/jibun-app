@@ -51,7 +51,7 @@ export const STATUS_CLASS = {
   both: "bg-gold text-[#2D142C]",
   workout: "bg-leaf text-white",
   snbt: "bg-sky text-white",
-  rest: "bg-rest text-[#2D142C] dark:bg-pink-900/50 dark:text-pink-100",
+  rest: "bg-rest text-[#1C1917] dark:bg-orange-900/40 dark:text-amber-100",
   none: "bg-paper text-ink",
 };
 

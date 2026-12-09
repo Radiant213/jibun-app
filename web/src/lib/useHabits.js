@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
-import { createHabit, deleteHabit, fetchHabits, syncUserStats, toggleHabitCheckin } from "./api";
+import { createHabit, deleteHabit, fetchHabits, toggleHabitCheckin } from "./api";
+import { useAuth } from "./AuthContext";
 
 export function useHabits() {
+  const { refreshUser } = useAuth();
   const [habits, setHabits] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -39,10 +41,10 @@ export function useHabits() {
   const checkinHabit = async (id, note = null) => {
     setError("");
     const res = await toggleHabitCheckin(id, note);
-    syncUserStats(res);
     setHabits((prev) =>
       prev.map((h) => (h.id === id ? { ...h, completed_today: res.checked_in } : h)),
     );
+    await refreshUser();
     return res;
   };
 

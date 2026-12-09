@@ -1,5 +1,6 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use uuid::Uuid;
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -7,7 +8,11 @@ pub struct User {
     pub id: Uuid,
     pub name: String,
     pub email: String,
+    pub username: Option<String>,
+    pub google_email: Option<String>,
+    pub google_connected: bool,
     pub avatar_url: Option<String>,
+    pub preferences: Value,
     pub total_xp: i32,
     pub current_streak: i32,
     pub longest_streak: i32,
@@ -23,7 +28,11 @@ pub struct UserRow {
     pub name: String,
     pub email: String,
     pub password_hash: Option<String>,
+    pub username: Option<String>,
+    pub google_email: Option<String>,
+    pub google_connected: bool,
     pub avatar_url: Option<String>,
+    pub preferences: Value,
     pub total_xp: i32,
     pub current_streak: i32,
     pub longest_streak: i32,
@@ -43,6 +52,13 @@ pub struct RegisterPayload {
 pub struct LoginPayload {
     pub email: String,
     pub password: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateProfilePayload {
+    pub name: Option<String>,
+    pub username: Option<String>,
+    pub preferences: Option<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -83,6 +99,34 @@ pub struct CalendarTodayResponse {
     pub connected: bool,
     pub events: Vec<CalendarEvent>,
 }
+
+#[derive(Debug, Deserialize)]
+pub struct CalendarRangeQuery {
+    pub start: Option<NaiveDate>,
+    pub end: Option<NaiveDate>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct UnifiedCalendarEvent {
+    pub id: String,
+    pub source: String,
+    pub title: String,
+    pub date: NaiveDate,
+    pub start_time: Option<String>,
+    pub end_time: Option<String>,
+    pub start: String,
+    pub end: String,
+    pub location_or_note: Option<String>,
+    pub html_link: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CalendarEventsResponse {
+    pub google_connected: bool,
+    pub events: Vec<UnifiedCalendarEvent>,
+}
+
+// --- HABITS ---
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct Habit {
@@ -128,6 +172,8 @@ pub struct CheckinResponse {
     pub longest_streak: i32,
     pub streak_freezes: i32,
 }
+
+// --- PROTOCOLS & HOME RESET ---
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct ProtocolItem {
@@ -184,6 +230,8 @@ pub struct ToggleStatusResponse {
     pub streak_freezes: i32,
 }
 
+// --- FOCUS SHIELD ---
+
 #[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct UrgeLog {
     pub id: Uuid,
@@ -195,13 +243,23 @@ pub struct UrgeLog {
 }
 
 #[derive(Debug, Serialize)]
-pub struct FocusShieldResponse {
+pub struct FocusShieldTracker {
     pub id: Uuid,
     pub label: String,
     pub started_at: DateTime<Utc>,
     pub current_days: i64,
     pub best_days: i32,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FocusShieldListResponse {
+    pub trackers: Vec<FocusShieldTracker>,
     pub recent_urges: Vec<UrgeLog>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateFocusShieldPayload {
+    pub label: String,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -215,6 +273,8 @@ pub struct CreateUrgePayload {
     pub action_taken: String,
     pub survived: Option<bool>,
 }
+
+// --- HEALTH ---
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
 pub struct DailyCheckin {
@@ -247,4 +307,290 @@ pub struct UpsertHealthPayload {
 pub struct HealthSummaryResponse {
     pub today: Option<DailyCheckin>,
     pub history: Vec<DailyCheckin>,
+}
+
+// --- FULL MODULES (TASKS, GOALS, SCHEDULES, NOTES, TRANSACTIONS, FOCUS SESSIONS, WORKOUTS) ---
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct TaskItem {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub title: String,
+    pub description: String,
+    pub due_date: Option<NaiveDate>,
+    pub priority: String,
+    pub is_completed: bool,
+    pub completed_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateTaskPayload {
+    pub title: String,
+    pub description: Option<String>,
+    pub due_date: Option<NaiveDate>,
+    pub priority: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateTaskPayload {
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub due_date: Option<NaiveDate>,
+    pub clear_due_date: Option<bool>,
+    pub priority: Option<String>,
+    pub is_completed: Option<bool>,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct GoalItem {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub title: String,
+    pub category: String,
+    pub target_value: i32,
+    pub current_value: i32,
+    pub unit: String,
+    pub deadline: Option<NaiveDate>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateGoalPayload {
+    pub title: String,
+    pub category: Option<String>,
+    pub target_value: Option<i32>,
+    pub current_value: Option<i32>,
+    pub unit: Option<String>,
+    pub deadline: Option<NaiveDate>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateGoalPayload {
+    pub title: Option<String>,
+    pub category: Option<String>,
+    pub target_value: Option<i32>,
+    pub current_value: Option<i32>,
+    pub unit: Option<String>,
+    pub deadline: Option<NaiveDate>,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct ScheduleItem {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub title: String,
+    pub event_date: NaiveDate,
+    pub start_time: Option<String>,
+    pub end_time: Option<String>,
+    pub location_or_note: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateSchedulePayload {
+    pub title: String,
+    pub event_date: NaiveDate,
+    pub start_time: Option<String>,
+    pub end_time: Option<String>,
+    pub location_or_note: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateSchedulePayload {
+    pub title: Option<String>,
+    pub event_date: Option<NaiveDate>,
+    pub start_time: Option<String>,
+    pub end_time: Option<String>,
+    pub location_or_note: Option<String>,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct NoteItem {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub title: String,
+    pub content: String,
+    pub tag: String,
+    pub is_pinned: bool,
+    pub updated_at: DateTime<Utc>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateNotePayload {
+    pub title: String,
+    pub content: Option<String>,
+    pub tag: Option<String>,
+    pub is_pinned: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateNotePayload {
+    pub title: Option<String>,
+    pub content: Option<String>,
+    pub tag: Option<String>,
+    pub is_pinned: Option<bool>,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct TransactionItem {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub tx_type: String,
+    pub amount: i64,
+    pub category: String,
+    pub note: String,
+    pub tx_date: NaiveDate,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateTransactionPayload {
+    pub tx_type: String,
+    pub amount: i64,
+    pub category: Option<String>,
+    pub note: Option<String>,
+    pub tx_date: Option<NaiveDate>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateTransactionPayload {
+    pub tx_type: Option<String>,
+    pub amount: Option<i64>,
+    pub category: Option<String>,
+    pub note: Option<String>,
+    pub tx_date: Option<NaiveDate>,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct FocusSessionItem {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub topic: String,
+    pub category: String,
+    pub duration_minutes: i32,
+    pub completed_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateFocusSessionPayload {
+    pub topic: String,
+    pub category: Option<String>,
+    pub duration_minutes: i32,
+    pub completed_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateFocusSessionPayload {
+    pub topic: Option<String>,
+    pub category: Option<String>,
+    pub duration_minutes: Option<i32>,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct WorkoutLogItem {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub workout_type: String,
+    pub duration_minutes: i32,
+    pub calories: i32,
+    pub source: String,
+    pub workout_date: NaiveDate,
+    pub note: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateWorkoutPayload {
+    pub workout_type: String,
+    pub duration_minutes: Option<i32>,
+    pub calories: Option<i32>,
+    pub source: Option<String>,
+    pub workout_date: Option<NaiveDate>,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateWorkoutPayload {
+    pub workout_type: Option<String>,
+    pub duration_minutes: Option<i32>,
+    pub calories: Option<i32>,
+    pub source: Option<String>,
+    pub workout_date: Option<NaiveDate>,
+    pub note: Option<String>,
+}
+
+// --- SOCIAL ---
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct PublicUserSummary {
+    pub id: Uuid,
+    pub name: String,
+    pub username: Option<String>,
+    pub avatar_url: Option<String>,
+    pub current_streak: i32,
+    pub total_xp: i32,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct FriendRequestPayload {
+    pub username: Option<String>,
+    pub user_id: Option<Uuid>,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct FriendshipItem {
+    pub id: Uuid,
+    pub status: String,
+    pub created_at: DateTime<Utc>,
+    pub friend_id: Uuid,
+    pub name: String,
+    pub username: Option<String>,
+    pub avatar_url: Option<String>,
+    pub current_streak: i32,
+    pub total_xp: i32,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct LeaderboardEntry {
+    pub user_id: Uuid,
+    pub name: String,
+    pub username: Option<String>,
+    pub avatar_url: Option<String>,
+    pub current_streak: i32,
+    pub total_xp: i32,
+    pub xp_7d: i64,
+    pub is_me: bool,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct NudgeInboxItem {
+    pub id: Uuid,
+    pub sender_id: Uuid,
+    pub sender_name: String,
+    pub sender_username: Option<String>,
+    pub sender_avatar: Option<String>,
+    pub message: String,
+    pub is_read: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize, sqlx::FromRow)]
+pub struct NudgeRecord {
+    pub id: Uuid,
+    pub sender_id: Uuid,
+    pub receiver_id: Uuid,
+    pub message: String,
+    pub is_read: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SocialOverviewResponse {
+    pub friends: Vec<FriendshipItem>,
+    pub incoming_requests: Vec<FriendshipItem>,
+    pub outgoing_requests: Vec<FriendshipItem>,
+    pub nudges: Vec<NudgeInboxItem>,
+    pub leaderboard: Vec<LeaderboardEntry>,
 }

@@ -1,261 +1,294 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import {
-  BookOpen, Check, Copy, Dumbbell, Eye, EyeOff, Flame, ListChecks,
-  Share2, Shield, UserPlus, Users, X,
+  AtSign, Bell, Check, Flame, Hand, Search, Trophy, UserPlus, Users, X, Zap,
 } from "lucide-react";
 import { Empty, PageHeader } from "../components/ui";
-import { useStore } from "../lib/useStore";
-import { MONTHS, cn, dateKey, streakOf, uid } from "../lib/utils";
-
-const DEFAULT_PRIVACY = {
-  username: "",
-  statusText: "",
-  shareStats: true,
-  shareWorkout: true,
-  shareSnbt: true,
-  shareTasks: true,
-};
+import {
+  acceptFriend, deleteFriend, fetchSocialOverview, nudgeFriend, requestFriend, searchUsers,
+} from "../lib/api";
+import { useAuth } from "../lib/AuthContext";
+import { cn } from "../lib/utils";
 
 export default function SocialPage() {
-  // TODO: connect to Rust API
-  const [privacy, setPrivacy, r1] = useStore("social_privacy", DEFAULT_PRIVACY);
-  const [friends, setFriends, r2] = useStore("friends", []);
-  const [logs, , r3] = useStore("logs", {});
-  const [study, , r4] = useStore("study", []);
-  const [tasks, , r5] = useStore("tasks", []);
-  const [tryouts, , r6] = useStore("tryouts", []);
-  const [profileName, , r7] = useStore("profile_name", "");
+  const { user } = useAuth();
+  const [overview, setOverview] = useState({
+    friends: [],
+    incoming_requests: [],
+    outgoing_requests: [],
+    nudges: [],
+    leaderboard: [],
+  });
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState([]);
+  const [searching, setSearching] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [msg, setMsg] = useState("");
+  const [error, setError] = useState("");
 
-  const [friendInput, setFriendInput] = useState("");
-  const [copied, setCopied] = useState(false);
-
-  if (!(r1 && r2 && r3 && r4 && r5 && r6 && r7)) return <div className="h-64" />;
-
-  const now = new Date();
-  const monthPrefix = dateKey(now).slice(0, 7);
-  const streak = streakOf(logs);
-
-  let monthlyWorkouts = 0;
-  let monthlySnbtDays = 0;
-  for (const [k, v] of Object.entries(logs)) {
-    if (k.startsWith(monthPrefix)) {
-      if (v.workout) monthlyWorkouts++;
-      if (v.snbt) monthlySnbtDays++;
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const data = await fetchSocialOverview();
+      setOverview(data);
+    } catch (err) {
+      setError(err.message || "Gagal memuat data sosial.");
+    } finally {
+      setLoading(false);
     }
-  }
-  const monthlyStudyMins = study
-    .filter((s) => s.date.startsWith(monthPrefix))
-    .reduce((acc, s) => acc + s.minutes, 0);
-  const tasksDone = tasks.filter((t) => t.status === "done").length;
-  const latestTryout = [...tryouts].sort((a, b) => a.date.localeCompare(b.date)).pop()?.score;
+  }, []);
 
-  const accepted = friends.filter((f) => f.status === "accepted");
-  const pending = friends.filter((f) => f.status === "pending");
+  useEffect(() => {
+    load();
+  }, [load]);
 
-  const addFriend = (e) => {
+  const handleSearch = async (e) => {
     e.preventDefault();
-    const clean = friendInput.trim().replace(/^@/, "").toLowerCase();
-    if (!clean) return;
-    if (friends.some((f) => f.username.toLowerCase() === clean)) {
-      setFriendInput("");
+    const clean = query.trim();
+    if (clean.length < 2) {
+      setResults([]);
       return;
     }
-    setFriends([
-      {
-        id: uid(),
-        username: clean,
-        displayName: clean,
-        statusText: "",
-        status: "accepted",
-        shareStats: true,
-        shareWorkout: true,
-        shareSnbt: true,
-        shareTasks: true,
-        stats: {
-          streak: 0,
-          monthlyWorkouts: 0,
-          monthlySnbtDays: 0,
-          monthlyStudyMinutes: 0,
-          tasksDone: 0,
-        },
-      },
-      ...friends,
-    ]);
-    setFriendInput("");
+    setSearching(true);
+    setError("");
+    try {
+      const list = await searchUsers(clean);
+      setResults(Array.isArray(list) ? list : []);
+    } catch (err) {
+      setError(err.message || "Gagal mencari pengguna.");
+    } finally {
+      setSearching(false);
+    }
   };
 
-  const acceptFriend = (id) =>
-    setFriends(friends.map((f) => (f.id === id ? { ...f, status: "accepted" } : f)));
-
-  const removeFriend = (id) =>
-    setFriends(friends.filter((f) => f.id !== id));
-
-  const displayName = profileName || "Pengguna";
-
-  const copySummary = async () => {
-    const lines = [
-      `Jibun Wrapped — ${MONTHS[now.getMonth()]} ${now.getFullYear()} (${displayName})`,
-      `Streak: ${streak} hari`,
-      privacy.shareWorkout ? `Workout: ${monthlyWorkouts} hari` : null,
-      privacy.shareSnbt ? `Belajar SNBT: ${(monthlyStudyMins / 60).toFixed(1)} jam (${monthlySnbtDays} hari)${latestTryout ? ` · Tryout: ${latestTryout}` : ""}` : null,
-      privacy.shareTasks ? `Tugas selesai: ${tasksDone}` : null,
-    ].filter(Boolean);
-    await navigator.clipboard?.writeText(lines.join("\n"));
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const handleAddFriend = async (payload) => {
+    setError("");
+    setMsg("");
+    try {
+      await requestFriend(payload);
+      setMsg("Permintaan pertemanan terkirim.");
+      await load();
+    } catch (err) {
+      setError(err.message || "Gagal mengirim permintaan pertemanan.");
+    }
   };
+
+  const handleAccept = async (id) => {
+    setError("");
+    setMsg("");
+    try {
+      await acceptFriend(id);
+      setMsg("Permintaan pertemanan diterima!");
+      await load();
+    } catch (err) {
+      setError(err.message || "Gagal menerima permintaan.");
+    }
+  };
+
+  const handleDeleteFriend = async (id) => {
+    setError("");
+    try {
+      await deleteFriend(id);
+      await load();
+    } catch (err) {
+      setError(err.message || "Gagal menghapus pertemanan.");
+    }
+  };
+
+  const handleNudge = async (friend) => {
+    setError("");
+    setMsg("");
+    try {
+      await nudgeFriend(friend.friend_id);
+      setMsg(`Berhasil mencolek ${friend.name} (@${friend.username || "user"})!`);
+    } catch (err) {
+      setError(err.message || "Gagal mengirim colek.");
+    }
+  };
+
+  const needsCustomUsername =
+    !user?.username || /_[0-9a-f]{4}$/.test(user.username);
 
   return (
     <>
       <PageHeader
-        title="Sosial & Teman"
-        subtitle="Bagikan stat bulananmu dengan kontrol privasi penuh."
+        title="Sosial & Leaderboard"
+        subtitle="Cari teman lewat @username, adu XP mingguan, dan saling colek untuk jaga streak!"
       />
 
+      {needsCustomUsername && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300/70 bg-amber-400/15 px-4 py-3 text-sm">
+          <div className="flex items-center gap-2.5">
+            <AtSign size={18} className="shrink-0 text-amber-600 dark:text-amber-300" />
+            <span>
+              {user?.username
+                ? <>Username kamu masih otomatis (<b>@{user.username}</b>). Atur <b>@username</b> unikmu biar teman gampang menemukanmu!</>
+                : "Kamu belum punya @username. Atur sekarang biar teman gampang mencarimu!"}
+            </span>
+          </div>
+          <Link to="/settings" className="btn btn-primary px-3 py-1.5 text-xs">
+            Atur @username
+          </Link>
+        </div>
+      )}
+
+      {error && (
+        <div className="mb-4 rounded-2xl border border-danger/30 bg-danger/10 px-4 py-3 text-xs text-danger">
+          {error}
+        </div>
+      )}
+      {msg && (
+        <div className="mb-4 rounded-2xl border border-leaf/30 bg-leaf/15 px-4 py-3 text-xs font-medium text-leaf">
+          {msg}
+        </div>
+      )}
+
       <div className="grid gap-5 lg:grid-cols-3">
+        {/* Kiri: Leaderboard XP 7 Hari & Inbox Colek */}
         <div className="space-y-4">
-          <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-pink-500 via-rose-500 to-amber-400 p-5 text-white shadow-xl shadow-pink-500/25">
-            <div className="pointer-events-none absolute -right-10 -top-10 h-36 w-36 rounded-full bg-white/15 blur-2xl" />
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wider text-white/80">
-                  Jibun Wrapped · {MONTHS[now.getMonth()]}
-                </p>
-                <h2 className="mt-0.5 font-display text-2xl font-bold">{displayName}</h2>
-                {privacy.username && <p className="text-xs text-white/85">@{privacy.username}</p>}
-              </div>
-              <span className="inline-flex items-center gap-1 rounded-full bg-white/20 px-2.5 py-1 text-xs font-bold backdrop-blur-sm">
-                <Flame size={13} /> {streak}h
-              </span>
-            </div>
-
-            {privacy.statusText && (
-              <p className="mt-3 rounded-xl bg-white/15 px-3 py-1.5 text-xs italic backdrop-blur-sm">
-                &ldquo;{privacy.statusText}&rdquo;
-              </p>
+          <section className="card space-y-3">
+            <h2 className="flex items-center gap-2 text-lg font-semibold">
+              <Trophy size={18} className="text-amber-500" /> Leaderboard XP (7 Hari)
+            </h2>
+            {loading ? (
+              <p className="text-sm text-muted">Memuat leaderboard...</p>
+            ) : overview.leaderboard.length === 0 ? (
+              <Empty>Belum ada data leaderboard.</Empty>
+            ) : (
+              <ol className="space-y-2">
+                {overview.leaderboard.map((entry, idx) => (
+                  <li
+                    key={entry.user_id}
+                    className={cn(
+                      "flex items-center justify-between gap-2 rounded-2xl border px-3 py-2.5 text-sm",
+                      entry.is_me
+                        ? "border-brand/50 bg-gradient-to-r from-brand/10 to-gold/15"
+                        : "border-line bg-paper/70",
+                    )}
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface text-xs font-bold">
+                        {idx + 1}
+                      </span>
+                      {entry.avatar_url ? (
+                        <img src={entry.avatar_url} alt={entry.name} className="h-8 w-8 shrink-0 rounded-full object-cover" />
+                      ) : (
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand to-gold text-xs font-bold text-white">
+                          {entry.name.slice(0, 1).toUpperCase()}
+                        </span>
+                      )}
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold">
+                          {entry.name} {entry.is_me && <span className="text-[11px] text-brand dark:text-coral">(Kamu)</span>}
+                        </p>
+                        <p className="truncate text-xs text-muted">@{entry.username || "—"}</p>
+                      </div>
+                    </div>
+                    <div className="shrink-0 text-right text-xs">
+                      <p className="flex items-center justify-end gap-1 font-bold text-brand dark:text-coral">
+                        <Zap size={12} /> {entry.xp_7d} XP
+                      </p>
+                      <p className="flex items-center justify-end gap-1 text-muted">
+                        <Flame size={11} className="text-amber-500" /> {entry.current_streak}h
+                      </p>
+                    </div>
+                  </li>
+                ))}
+              </ol>
             )}
-
-            <div className="mt-4 grid grid-cols-2 gap-2 text-xs">
-              <div className="rounded-xl bg-white/15 p-2.5 backdrop-blur-sm">
-                <p className="text-white/80">Workout</p>
-                <p className="font-display text-lg font-bold">
-                  {privacy.shareStats && privacy.shareWorkout ? `${monthlyWorkouts} hari` : "Privat"}
-                </p>
-              </div>
-              <div className="rounded-xl bg-white/15 p-2.5 backdrop-blur-sm">
-                <p className="text-white/80">Belajar SNBT</p>
-                <p className="font-display text-lg font-bold">
-                  {privacy.shareStats && privacy.shareSnbt ? `${(monthlyStudyMins / 60).toFixed(1)} jam` : "Privat"}
-                </p>
-              </div>
-              <div className="rounded-xl bg-white/15 p-2.5 backdrop-blur-sm">
-                <p className="text-white/80">Tugas selesai</p>
-                <p className="font-display text-lg font-bold">
-                  {privacy.shareStats && privacy.shareTasks ? tasksDone : "Privat"}
-                </p>
-              </div>
-              <div className="rounded-xl bg-white/15 p-2.5 backdrop-blur-sm">
-                <p className="text-white/80">Tryout terakhir</p>
-                <p className="font-display text-lg font-bold">
-                  {privacy.shareStats && privacy.shareSnbt ? (latestTryout ?? "—") : "Privat"}
-                </p>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={copySummary}
-              className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-white px-4 py-2 text-xs font-bold text-pink-600 shadow-sm transition-transform active:scale-95"
-            >
-              {copied ? <><Check size={14} /> Tersalin ke clipboard!</> : <><Copy size={14} /> Salin Ringkasan Stat</>}
-            </button>
           </section>
 
           <section className="card space-y-3">
             <h2 className="flex items-center gap-2 text-lg font-semibold">
-              <Shield size={18} className="text-pink-500" /> Kontrol Privasi
+              <Bell size={18} className="text-brand" /> Kotak Notifikasi Colek
             </h2>
-            <div>
-              <label htmlFor="soc-user" className="label">Username publik</label>
-              <input
-                id="soc-user"
-                className="input"
-                placeholder="Username"
-                value={privacy.username}
-                onChange={(e) => setPrivacy({ ...privacy, username: e.target.value })}
-              />
-            </div>
-            <div>
-              <label htmlFor="soc-status" className="label">Status aktivitas</label>
-              <input
-                id="soc-status"
-                className="input"
-                placeholder="Status aktivitas kamu"
-                value={privacy.statusText}
-                onChange={(e) => setPrivacy({ ...privacy, statusText: e.target.value })}
-              />
-            </div>
-
-            <div className="space-y-2 border-t border-line pt-3 text-sm">
-              <PrivacyToggle
-                label="Bagikan stat bulanan ke teman"
-                checked={privacy.shareStats}
-                onChange={(v) => setPrivacy({ ...privacy, shareStats: v })}
-              />
-              <PrivacyToggle
-                label="Tampilkan stat Workout"
-                checked={privacy.shareWorkout}
-                disabled={!privacy.shareStats}
-                onChange={(v) => setPrivacy({ ...privacy, shareWorkout: v })}
-              />
-              <PrivacyToggle
-                label="Tampilkan jam belajar & tryout SNBT"
-                checked={privacy.shareSnbt}
-                disabled={!privacy.shareStats}
-                onChange={(v) => setPrivacy({ ...privacy, shareSnbt: v })}
-              />
-              <PrivacyToggle
-                label="Tampilkan jumlah tugas selesai"
-                checked={privacy.shareTasks}
-                disabled={!privacy.shareStats}
-                onChange={(v) => setPrivacy({ ...privacy, shareTasks: v })}
-              />
-            </div>
+            {overview.nudges.length === 0 ? (
+              <Empty>Belum ada colek masuk dari teman.</Empty>
+            ) : (
+              <ul className="space-y-2">
+                {overview.nudges.map((n) => (
+                  <li key={n.id} className="rounded-xl border border-line bg-paper/70 px-3 py-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-ink">
+                        {n.sender_name} {n.sender_username ? `(@${n.sender_username})` : ""}
+                      </span>
+                      <span className="text-[10px] text-muted">
+                        {new Date(n.created_at).toLocaleString("id-ID", {
+                          day: "2-digit",
+                          month: "short",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-muted">{n.message}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
         </div>
 
+        {/* Kanan: Cari Teman, Permintaan, Daftar Teman */}
         <div className="space-y-4 lg:col-span-2">
-          <form onSubmit={addFriend} className="card flex flex-wrap items-end gap-2">
-            <div className="min-w-[200px] flex-1">
-              <label htmlFor="add-f" className="label">Tambah teman lewat username</label>
-              <input
-                id="add-f"
-                className="input"
-                placeholder="Username teman"
-                value={friendInput}
-                onChange={(e) => setFriendInput(e.target.value)}
-              />
-            </div>
-            <button className="btn btn-primary" disabled={!friendInput.trim()}>
-              <UserPlus size={16} /> Tambah Teman
-            </button>
-          </form>
+          <section className="card space-y-3">
+            <h2 className="text-base font-semibold">Cari Teman dengan @username</h2>
+            <form onSubmit={handleSearch} className="flex flex-wrap gap-2">
+              <div className="relative min-w-[200px] flex-1">
+                <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
+                <input
+                  className="input pl-9"
+                  placeholder="Ketik @username teman (min. 2 huruf)"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+              </div>
+              <button type="submit" className="btn btn-primary" disabled={searching || query.trim().length < 2}>
+                <Search size={15} /> {searching ? "Mencari..." : "Cari"}
+              </button>
+            </form>
 
-          {pending.length > 0 && (
+            {results.length > 0 && (
+              <ul className="space-y-2 pt-2">
+                {results.map((u) => (
+                  <li key={u.id} className="flex items-center justify-between gap-3 rounded-2xl border border-line bg-paper/70 px-3.5 py-2.5 text-sm">
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold">{u.name}</p>
+                      <p className="truncate text-xs text-muted">
+                        @{u.username} · {u.current_streak}h streak · {u.total_xp} XP
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleAddFriend({ user_id: u.id })}
+                      className="btn btn-primary px-3 py-1.5 text-xs"
+                    >
+                      <UserPlus size={14} /> Tambah
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          {overview.incoming_requests.length > 0 && (
             <section className="card space-y-2">
-              <h2 className="text-sm font-semibold text-muted">Permintaan Pertemanan ({pending.length})</h2>
-              {pending.map((f) => (
+              <h2 className="text-sm font-semibold text-muted">
+                Permintaan Pertemanan Masuk ({overview.incoming_requests.length})
+              </h2>
+              {overview.incoming_requests.map((f) => (
                 <div key={f.id} className="flex items-center justify-between gap-3 rounded-2xl bg-paper/80 px-4 py-3">
                   <div>
-                    <p className="text-sm font-semibold">{f.displayName}</p>
-                    <p className="text-xs text-muted">@{f.username}</p>
+                    <p className="text-sm font-semibold">{f.name}</p>
+                    <p className="text-xs text-muted">@{f.username || "—"}</p>
                   </div>
                   <div className="flex gap-1.5">
-                    <button type="button" onClick={() => acceptFriend(f.id)} className="btn btn-primary px-3 py-1.5 text-xs">
+                    <button type="button" onClick={() => handleAccept(f.id)} className="btn btn-primary px-3 py-1.5 text-xs">
                       <Check size={14} /> Terima
                     </button>
-                    <button type="button" onClick={() => removeFriend(f.id)} className="btn btn-ghost px-2.5 py-1.5 text-xs">
-                      <X size={14} />
+                    <button type="button" onClick={() => handleDeleteFriend(f.id)} className="btn btn-ghost px-2.5 py-1.5 text-xs">
+                      <X size={14} /> Tolak
                     </button>
                   </div>
                 </div>
@@ -263,73 +296,69 @@ export default function SocialPage() {
             </section>
           )}
 
+          {overview.outgoing_requests.length > 0 && (
+            <section className="card space-y-2">
+              <h2 className="text-sm font-semibold text-muted">
+                Menunggu Konfirmasi ({overview.outgoing_requests.length})
+              </h2>
+              <div className="flex flex-wrap gap-2">
+                {overview.outgoing_requests.map((f) => (
+                  <span key={f.id} className="chip inline-flex items-center gap-2">
+                    @{f.username || f.name}
+                    <button type="button" onClick={() => handleDeleteFriend(f.id)} aria-label="Batalkan">
+                      <X size={12} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            </section>
+          )}
+
           <section className="card space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="flex items-center gap-2 text-lg font-semibold">
-                <Users size={18} className="text-amber-500" /> Aktivitas Teman Bulan Ini
+                <Users size={18} className="text-amber-500" /> Daftar Teman
               </h2>
-              <span className="chip">{accepted.length} teman</span>
+              <span className="chip">{overview.friends.length} teman</span>
             </div>
 
-            {accepted.length === 0 ? (
-              <Empty>Belum ada teman. Tambahkan username teman di atas.</Empty>
+            {overview.friends.length === 0 ? (
+              <Empty>Belum ada teman. Cari @username temanmu di atas untuk mulai saling dukung!</Empty>
             ) : (
               <div className="grid gap-3 sm:grid-cols-2">
-                {accepted.map((f) => (
-                  <article key={f.id} className="rounded-2xl border border-line bg-paper/60 p-4 transition-colors hover:border-pink-300">
+                {overview.friends.map((f) => (
+                  <article key={f.id} className="rounded-2xl border border-line bg-paper/60 p-4">
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-2.5">
-                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-pink-500 to-amber-400 font-display text-sm font-bold text-white">
-                          {f.displayName.slice(0, 1).toUpperCase()}
-                        </span>
+                        {f.avatar_url ? (
+                          <img src={f.avatar_url} alt={f.name} className="h-10 w-10 shrink-0 rounded-full object-cover" />
+                        ) : (
+                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand to-gold font-display text-sm font-bold text-white">
+                            {f.name.slice(0, 1).toUpperCase()}
+                          </span>
+                        )}
                         <div className="min-w-0">
-                          <h3 className="truncate text-sm font-bold">{f.displayName}</h3>
-                          <p className="truncate text-xs text-muted">@{f.username}</p>
+                          <h3 className="truncate text-sm font-bold">{f.name}</h3>
+                          <p className="truncate text-xs text-muted">@{f.username || "—"}</p>
                         </div>
                       </div>
                       <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
-                        <Flame size={12} /> {f.stats.streak}h
+                        <Flame size={12} /> {f.current_streak}h
                       </span>
                     </div>
 
-                    {f.statusText && (
-                      <p className="mt-2.5 text-xs text-muted">{f.statusText}</p>
-                    )}
-
-                    {!f.shareStats ? (
-                      <p className="mt-3 flex items-center gap-1.5 rounded-xl bg-surface px-3 py-2 text-xs text-muted">
-                        <EyeOff size={13} /> Stat bulanan disembunyikan
-                      </p>
-                    ) : (
-                      <div className="mt-3 grid grid-cols-3 gap-1.5 text-center text-xs">
-                        <div className="rounded-xl bg-surface p-2">
-                          <Dumbbell size={13} className="mx-auto mb-0.5 text-leaf" />
-                          <p className="font-bold">{f.shareWorkout ? `${f.stats.monthlyWorkouts}x` : "—"}</p>
-                          <p className="text-[10px] text-muted">Workout</p>
-                        </div>
-                        <div className="rounded-xl bg-surface p-2">
-                          <BookOpen size={13} className="mx-auto mb-0.5 text-sky" />
-                          <p className="font-bold">
-                            {f.shareSnbt ? `${(f.stats.monthlyStudyMinutes / 60).toFixed(0)}j` : "—"}
-                          </p>
-                          <p className="text-[10px] text-muted">SNBT</p>
-                        </div>
-                        <div className="rounded-xl bg-surface p-2">
-                          <ListChecks size={13} className="mx-auto mb-0.5 text-pink-500" />
-                          <p className="font-bold">{f.shareTasks ? f.stats.tasksDone : "—"}</p>
-                          <p className="text-[10px] text-muted">Tugas</p>
-                        </div>
-                      </div>
-                    )}
-
-                    <div className="mt-3 flex items-center justify-between text-[11px] text-muted">
-                      <span className="flex items-center gap-1">
-                        {f.shareStats ? <><Eye size={12} /> Berbagi stat</> : <><Share2 size={12} /> Privat</>}
-                      </span>
+                    <div className="mt-3 flex items-center justify-between gap-2">
                       <button
                         type="button"
-                        onClick={() => removeFriend(f.id)}
-                        className="text-danger hover:underline"
+                        onClick={() => handleNudge(f)}
+                        className="btn btn-primary px-3 py-1.5 text-xs"
+                      >
+                        <Hand size={13} /> Colek (Nudge)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteFriend(f.id)}
+                        className="text-xs text-danger hover:underline"
                       >
                         Hapus teman
                       </button>
@@ -342,19 +371,5 @@ export default function SocialPage() {
         </div>
       </div>
     </>
-  );
-}
-
-function PrivacyToggle({ label, checked, disabled, onChange }) {
-  return (
-    <label className={cn("flex cursor-pointer items-center justify-between gap-3", disabled && "opacity-50")}>
-      <span>{label}</span>
-      <input
-        type="checkbox"
-        checked={checked}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.checked)}
-      />
-    </label>
   );
 }

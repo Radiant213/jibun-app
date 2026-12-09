@@ -2,7 +2,7 @@ export function PageHeader({ title, subtitle, action }) {
   return (
     <header className="mb-6 flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h1 className="bg-gradient-to-r from-ink via-pink-600 to-amber-500 bg-clip-text text-3xl font-bold tracking-tight text-transparent dark:from-pink-100 dark:via-pink-300 dark:to-amber-300 md:text-4xl">
+        <h1 className="bg-gradient-to-r from-ink via-[#F0544F] to-[#FFB703] bg-clip-text text-3xl font-bold tracking-tight text-transparent dark:from-amber-50 dark:via-[#F4845F] dark:to-[#FFB703] md:text-4xl">
           {title}
         </h1>
         {subtitle && <p className="mt-1 text-sm text-muted">{subtitle}</p>}

@@ -1,11 +1,11 @@
 use argon2::password_hash::rand_core::{OsRng, RngCore};
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     response::IntoResponse,
     Json,
 };
-use chrono::{Duration, FixedOffset, Utc};
+use chrono::{Duration, FixedOffset, NaiveDate, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -15,9 +15,11 @@ use crate::{
     db::AppState,
     email, gamification,
     models::{
-        AuthResponse, CalendarEvent, CalendarTodayResponse, CheckinPayload, CheckinResponse,
-        CreateHabitPayload, ForgotPasswordPayload, GoogleAuthPayload, Habit, HabitLog,
-        LoginPayload, RegisterPayload, ResetPasswordPayload, User, UserRow,
+        AuthResponse, CalendarEvent, CalendarEventsResponse, CalendarRangeQuery,
+        CalendarTodayResponse, CheckinPayload, CheckinResponse, CreateHabitPayload,
+        ForgotPasswordPayload, GoogleAuthPayload, Habit, HabitLog, LoginPayload, RegisterPayload,
+        ResetPasswordPayload, ScheduleItem, UnifiedCalendarEvent, UpdateProfilePayload, User,
+        UserRow,
     },
 };
 
@@ -68,136 +70,33 @@ struct GoogleEventTime {
     date: Option<String>,
 }
 
-pub async fn health_check() -> impl IntoResponse {
-    Json(json!({
-        "status": "ok",
-        "service": "jibun-backend"
-    }))
+fn generate_default_username(email: &str) -> String {
+    let prefix: String = email
+        .split('@')
+        .next()
+        .unwrap_or("user")
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '_')
+        .take(19)
+        .collect();
+    let base = if prefix.is_empty() { "user" } else { &prefix };
+    let suffix = format!("{:04x}", OsRng.next_u32() & 0xffff);
+    format!("{}_{}", base, suffix)
 }
 
-pub async fn register(
-    State(state): State<AppState>,
-    Json(payload): Json<RegisterPayload>,
-) -> Result<(StatusCode, Json<AuthResponse>), ApiError> {
-    let name = payload.name.trim();
-    let email = payload.email.trim().to_lowercase();
-
-    if name.is_empty() || !email.contains('@') {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "error": "Nama dan email valid wajib diisi" })),
-        ));
-    }
-
-    if payload.password.len() < 6 {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "error": "Password minimal 6 karakter" })),
-        ));
-    }
-
-    let email_exists: bool =
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE email = $1)")
-            .bind(&email)
-            .fetch_one(&state.db)
-            .await
-            .map_err(internal_error)?;
-
-    if email_exists {
-        return Err((
-            StatusCode::CONFLICT,
-            Json(json!({ "error": "Email sudah terdaftar" })),
-        ));
-    }
-
-    let password_hash = auth::hash_password(&payload.password).map_err(internal_error)?;
-
-    let user = sqlx::query_as::<_, User>(
-        r#"
-        INSERT INTO users (name, email, password_hash)
-        VALUES ($1, $2, $3)
-        RETURNING
-            id, name, email, avatar_url, total_xp, current_streak,
-            longest_streak, streak_freezes, last_active_date, created_at
-        "#,
-    )
-    .bind(name)
-    .bind(&email)
-    .bind(&password_hash)
-    .fetch_one(&state.db)
-    .await
-    .map_err(internal_error)?;
-
-    let token = auth::create_token(user.id, &state.jwt_secret).map_err(internal_error)?;
-
-    Ok((StatusCode::CREATED, Json(AuthResponse { token, user })))
+fn is_valid_username(username: &str) -> bool {
+    let len = username.len();
+    (3..=24).contains(&len)
+        && username
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
-pub async fn login(
-    State(state): State<AppState>,
-    Json(payload): Json<LoginPayload>,
-) -> Result<Json<AuthResponse>, ApiError> {
-    let email = payload.email.trim().to_lowercase();
-
-    let row = sqlx::query_as::<_, UserRow>(
-        r#"
-        SELECT
-            id, name, email, password_hash, avatar_url, total_xp, current_streak,
-            longest_streak, streak_freezes, last_active_date, created_at
-        FROM users
-        WHERE email = $1
-        "#,
-    )
-    .bind(&email)
-    .fetch_optional(&state.db)
-    .await
-    .map_err(internal_error)?;
-
-    let Some(row) = row else {
-        return Err((
-            StatusCode::UNAUTHORIZED,
-            Json(json!({ "error": "Email atau password salah" })),
-        ));
-    };
-
-    let Some(password_hash) = row.password_hash.as_deref() else {
-        return Err((
-            StatusCode::UNAUTHORIZED,
-            Json(json!({
-                "error": "Akun ini masuk lewat Google. Gunakan tombol Google atau atur password lewat Lupa Password."
-            })),
-        ));
-    };
-
-    if !auth::verify_password(&payload.password, password_hash) {
-        return Err((
-            StatusCode::UNAUTHORIZED,
-            Json(json!({ "error": "Email atau password salah" })),
-        ));
-    }
-
-    let user = User {
-        id: row.id,
-        name: row.name,
-        email: row.email,
-        avatar_url: row.avatar_url,
-        total_xp: row.total_xp,
-        current_streak: row.current_streak,
-        longest_streak: row.longest_streak,
-        streak_freezes: row.streak_freezes,
-        last_active_date: row.last_active_date,
-        created_at: row.created_at,
-    };
-
-    let token = auth::create_token(user.id, &state.jwt_secret).map_err(internal_error)?;
-
-    Ok(Json(AuthResponse { token, user }))
-}
-
-pub async fn google_auth(
-    State(state): State<AppState>,
-    Json(payload): Json<GoogleAuthPayload>,
-) -> Result<Json<AuthResponse>, ApiError> {
+async fn exchange_google_code(
+    state: &AppState,
+    code: &str,
+) -> Result<(GoogleTokenResponse, GoogleUserInfo), ApiError> {
     if state.google_client_id.is_empty() || state.google_client_secret.is_empty() {
         return Err((
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -205,7 +104,7 @@ pub async fn google_auth(
         ));
     }
 
-    let code = payload.code.trim();
+    let code = code.trim();
     if code.is_empty() {
         return Err((
             StatusCode::BAD_REQUEST,
@@ -253,6 +152,229 @@ pub async fn google_auth(
     }
 
     let info: GoogleUserInfo = userinfo_res.json().await.map_err(internal_error)?;
+    Ok((google_tokens, info))
+}
+
+async fn fetch_google_calendar_range(
+    state: &AppState,
+    user_id: Uuid,
+    start_date: NaiveDate,
+    end_date: NaiveDate,
+) -> Result<(bool, Vec<GoogleCalendarItem>), ApiError> {
+    let refresh_token: Option<String> =
+        sqlx::query_scalar("SELECT google_refresh_token FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(internal_error)?
+            .flatten();
+
+    let Some(refresh_token) = refresh_token else {
+        return Ok((false, vec![]));
+    };
+
+    if state.google_client_id.is_empty() || state.google_client_secret.is_empty() {
+        return Ok((false, vec![]));
+    }
+
+    let token_res = state
+        .http
+        .post("https://oauth2.googleapis.com/token")
+        .form(&[
+            ("client_id", state.google_client_id.as_str()),
+            ("client_secret", state.google_client_secret.as_str()),
+            ("refresh_token", refresh_token.as_str()),
+            ("grant_type", "refresh_token"),
+        ])
+        .send()
+        .await
+        .map_err(internal_error)?;
+
+    if !token_res.status().is_success() {
+        return Ok((false, vec![]));
+    }
+
+    let tokens: GoogleTokenResponse = token_res.json().await.map_err(internal_error)?;
+
+    let wib = FixedOffset::east_opt(7 * 3600).unwrap();
+    let time_min = start_date
+        .and_hms_opt(0, 0, 0)
+        .unwrap()
+        .and_local_timezone(wib)
+        .unwrap()
+        .to_rfc3339();
+    let time_max = end_date
+        .and_hms_opt(23, 59, 59)
+        .unwrap()
+        .and_local_timezone(wib)
+        .unwrap()
+        .to_rfc3339();
+
+    let cal_res = state
+        .http
+        .get("https://www.googleapis.com/calendar/v3/calendars/primary/events")
+        .bearer_auth(&tokens.access_token)
+        .query(&[
+            ("timeMin", time_min.as_str()),
+            ("timeMax", time_max.as_str()),
+            ("singleEvents", "true"),
+            ("orderBy", "startTime"),
+            ("timeZone", "Asia/Jakarta"),
+        ])
+        .send()
+        .await
+        .map_err(internal_error)?;
+
+    if !cal_res.status().is_success() {
+        return Ok((false, vec![]));
+    }
+
+    let list: GoogleCalendarList = cal_res.json().await.map_err(internal_error)?;
+    Ok((true, list.items))
+}
+
+pub async fn health_check() -> impl IntoResponse {
+    Json(json!({
+        "status": "ok",
+        "service": "jibun-backend"
+    }))
+}
+
+pub async fn register(
+    State(state): State<AppState>,
+    Json(payload): Json<RegisterPayload>,
+) -> Result<(StatusCode, Json<AuthResponse>), ApiError> {
+    let name = payload.name.trim();
+    let email = payload.email.trim().to_lowercase();
+
+    if name.is_empty() || !email.contains('@') {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Nama dan email valid wajib diisi" })),
+        ));
+    }
+
+    if payload.password.len() < 6 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Password minimal 6 karakter" })),
+        ));
+    }
+
+    let email_exists: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE email = $1)")
+            .bind(&email)
+            .fetch_one(&state.db)
+            .await
+            .map_err(internal_error)?;
+
+    if email_exists {
+        return Err((
+            StatusCode::CONFLICT,
+            Json(json!({ "error": "Email sudah terdaftar" })),
+        ));
+    }
+
+    let password_hash = auth::hash_password(&payload.password).map_err(internal_error)?;
+    let default_username = generate_default_username(&email);
+
+    let user = sqlx::query_as::<_, User>(
+        r#"
+        INSERT INTO users (name, email, username, password_hash)
+        VALUES ($1, $2, $3, $4)
+        RETURNING
+            id, name, email, username, google_email,
+            (google_refresh_token IS NOT NULL) AS google_connected,
+            avatar_url, preferences, total_xp, current_streak,
+            longest_streak, streak_freezes, last_active_date, created_at
+        "#,
+    )
+    .bind(name)
+    .bind(&email)
+    .bind(&default_username)
+    .bind(&password_hash)
+    .fetch_one(&state.db)
+    .await
+    .map_err(internal_error)?;
+
+    let token = auth::create_token(user.id, &state.jwt_secret).map_err(internal_error)?;
+
+    Ok((StatusCode::CREATED, Json(AuthResponse { token, user })))
+}
+
+pub async fn login(
+    State(state): State<AppState>,
+    Json(payload): Json<LoginPayload>,
+) -> Result<Json<AuthResponse>, ApiError> {
+    let email = payload.email.trim().to_lowercase();
+
+    let row = sqlx::query_as::<_, UserRow>(
+        r#"
+        SELECT
+            id, name, email, password_hash, username, google_email,
+            (google_refresh_token IS NOT NULL) AS google_connected,
+            avatar_url, preferences, total_xp, current_streak,
+            longest_streak, streak_freezes, last_active_date, created_at
+        FROM users
+        WHERE email = $1
+        "#,
+    )
+    .bind(&email)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(internal_error)?;
+
+    let Some(row) = row else {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "Email atau password salah" })),
+        ));
+    };
+
+    let Some(password_hash) = row.password_hash.as_deref() else {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({
+                "error": "Akun ini masuk lewat Google. Gunakan tombol Google atau atur password lewat Lupa Password."
+            })),
+        ));
+    };
+
+    if !auth::verify_password(&payload.password, password_hash) {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "Email atau password salah" })),
+        ));
+    }
+
+    let user = User {
+        id: row.id,
+        name: row.name,
+        email: row.email,
+        username: row.username,
+        google_email: row.google_email,
+        google_connected: row.google_connected,
+        avatar_url: row.avatar_url,
+        preferences: row.preferences,
+        total_xp: row.total_xp,
+        current_streak: row.current_streak,
+        longest_streak: row.longest_streak,
+        streak_freezes: row.streak_freezes,
+        last_active_date: row.last_active_date,
+        created_at: row.created_at,
+    };
+
+    let token = auth::create_token(user.id, &state.jwt_secret).map_err(internal_error)?;
+
+    Ok(Json(AuthResponse { token, user }))
+}
+
+pub async fn google_auth(
+    State(state): State<AppState>,
+    Json(payload): Json<GoogleAuthPayload>,
+) -> Result<Json<AuthResponse>, ApiError> {
+    let (google_tokens, info) = exchange_google_code(&state, &payload.code).await?;
+
     let email = info.email.trim().to_lowercase();
     let display_name = info
         .name
@@ -262,7 +384,9 @@ pub async fn google_auth(
     let existing = sqlx::query_as::<_, User>(
         r#"
         SELECT
-            id, name, email, avatar_url, total_xp, current_streak,
+            id, name, email, username, google_email,
+            (google_refresh_token IS NOT NULL) AS google_connected,
+            avatar_url, preferences, total_xp, current_streak,
             longest_streak, streak_freezes, last_active_date, created_at
         FROM users
         WHERE google_id = $1 OR email = $2
@@ -280,15 +404,19 @@ pub async fn google_auth(
             r#"
             UPDATE users
             SET google_id = $1,
-                avatar_url = COALESCE($2, avatar_url),
-                google_refresh_token = COALESCE($3, google_refresh_token)
-            WHERE id = $4
+                google_email = $2,
+                avatar_url = COALESCE($3, avatar_url),
+                google_refresh_token = COALESCE($4, google_refresh_token)
+            WHERE id = $5
             RETURNING
-                id, name, email, avatar_url, total_xp, current_streak,
+                id, name, email, username, google_email,
+                (google_refresh_token IS NOT NULL) AS google_connected,
+                avatar_url, preferences, total_xp, current_streak,
                 longest_streak, streak_freezes, last_active_date, created_at
             "#,
         )
         .bind(&info.sub)
+        .bind(&email)
         .bind(&info.picture)
         .bind(&google_tokens.refresh_token)
         .bind(u.id)
@@ -296,18 +424,23 @@ pub async fn google_auth(
         .await
         .map_err(internal_error)?
     } else {
+        let default_username = generate_default_username(&email);
         sqlx::query_as::<_, User>(
             r#"
-            INSERT INTO users (name, email, google_id, google_refresh_token, avatar_url)
-            VALUES ($1, $2, $3, $4, $5)
+            INSERT INTO users (name, email, username, google_id, google_email, google_refresh_token, avatar_url)
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
             RETURNING
-                id, name, email, avatar_url, total_xp, current_streak,
+                id, name, email, username, google_email,
+                (google_refresh_token IS NOT NULL) AS google_connected,
+                avatar_url, preferences, total_xp, current_streak,
                 longest_streak, streak_freezes, last_active_date, created_at
             "#,
         )
         .bind(&display_name)
         .bind(&email)
+        .bind(&default_username)
         .bind(&info.sub)
+        .bind(&email)
         .bind(&google_tokens.refresh_token)
         .bind(&info.picture)
         .fetch_one(&state.db)
@@ -447,7 +580,9 @@ pub async fn me(auth: AuthUser, State(state): State<AppState>) -> Result<Json<Us
     let user = sqlx::query_as::<_, User>(
         r#"
         SELECT
-            id, name, email, avatar_url, total_xp, current_streak,
+            id, name, email, username, google_email,
+            (google_refresh_token IS NOT NULL) AS google_connected,
+            avatar_url, preferences, total_xp, current_streak,
             longest_streak, streak_freezes, last_active_date, created_at
         FROM users
         WHERE id = $1
@@ -468,94 +603,144 @@ pub async fn me(auth: AuthUser, State(state): State<AppState>) -> Result<Json<Us
     Ok(Json(user))
 }
 
+pub async fn update_profile(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Json(payload): Json<UpdateProfilePayload>,
+) -> Result<Json<User>, ApiError> {
+    let next_name = match payload.name {
+        Some(n) => {
+            let trimmed = n.trim().to_string();
+            if trimmed.is_empty() {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "error": "Nama tidak boleh kosong" })),
+                ));
+            }
+            Some(trimmed)
+        }
+        None => None,
+    };
+
+    let next_username = match payload.username {
+        Some(u) => {
+            let clean = u.trim().trim_start_matches('@').to_string();
+            if !is_valid_username(&clean) {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({
+                        "error": "Username harus 3–24 karakter: huruf kecil (a-z), angka (0-9), atau underscore (_)"
+                    })),
+                ));
+            }
+            let taken: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM users WHERE username = $1 AND id <> $2)",
+            )
+            .bind(&clean)
+            .bind(auth.user_id)
+            .fetch_one(&state.db)
+            .await
+            .map_err(internal_error)?;
+
+            if taken {
+                return Err((
+                    StatusCode::CONFLICT,
+                    Json(json!({ "error": "Username sudah dipakai pengguna lain" })),
+                ));
+            }
+            Some(clean)
+        }
+        None => None,
+    };
+
+    let user = sqlx::query_as::<_, User>(
+        r#"
+        UPDATE users
+        SET name = COALESCE($1, name),
+            username = COALESCE($2, username),
+            preferences = CASE
+                WHEN $3::jsonb IS NOT NULL THEN COALESCE(preferences, '{}'::jsonb) || $3::jsonb
+                ELSE preferences
+            END
+        WHERE id = $4
+        RETURNING
+            id, name, email, username, google_email,
+            (google_refresh_token IS NOT NULL) AS google_connected,
+            avatar_url, preferences, total_xp, current_streak,
+            longest_streak, streak_freezes, last_active_date, created_at
+        "#,
+    )
+    .bind(next_name)
+    .bind(next_username)
+    .bind(payload.preferences)
+    .bind(auth.user_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(internal_error)?;
+
+    Ok(Json(user))
+}
+
+pub async fn connect_google_calendar(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Json(payload): Json<GoogleAuthPayload>,
+) -> Result<Json<User>, ApiError> {
+    let (google_tokens, info) = exchange_google_code(&state, &payload.code).await?;
+    let google_email = info.email.trim().to_lowercase();
+
+    let owned_by_other: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM users WHERE google_id = $1 AND id <> $2)",
+    )
+    .bind(&info.sub)
+    .bind(auth.user_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(internal_error)?;
+
+    if owned_by_other {
+        return Err((
+            StatusCode::CONFLICT,
+            Json(json!({ "error": "Akun Google ini sudah terhubung dengan akun Jibun lain" })),
+        ));
+    }
+
+    let user = sqlx::query_as::<_, User>(
+        r#"
+        UPDATE users
+        SET google_id = $1,
+            google_email = $2,
+            avatar_url = COALESCE(avatar_url, $3),
+            google_refresh_token = COALESCE($4, google_refresh_token)
+        WHERE id = $5
+        RETURNING
+            id, name, email, username, google_email,
+            (google_refresh_token IS NOT NULL) AS google_connected,
+            avatar_url, preferences, total_xp, current_streak,
+            longest_streak, streak_freezes, last_active_date, created_at
+        "#,
+    )
+    .bind(&info.sub)
+    .bind(&google_email)
+    .bind(&info.picture)
+    .bind(&google_tokens.refresh_token)
+    .bind(auth.user_id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(internal_error)?;
+
+    Ok(Json(user))
+}
+
 pub async fn calendar_today(
     auth: AuthUser,
     State(state): State<AppState>,
 ) -> Result<Json<CalendarTodayResponse>, ApiError> {
-    let refresh_token: Option<String> =
-        sqlx::query_scalar("SELECT google_refresh_token FROM users WHERE id = $1")
-            .bind(auth.user_id)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(internal_error)?
-            .flatten();
+    let today_wib = gamification::today_wib();
+    let (connected, items) =
+        fetch_google_calendar_range(&state, auth.user_id, today_wib, today_wib).await?;
 
-    let Some(refresh_token) = refresh_token else {
-        return Ok(Json(CalendarTodayResponse {
-            connected: false,
-            events: vec![],
-        }));
-    };
-
-    if state.google_client_id.is_empty() || state.google_client_secret.is_empty() {
-        return Ok(Json(CalendarTodayResponse {
-            connected: false,
-            events: vec![],
-        }));
-    }
-
-    let token_res = state
-        .http
-        .post("https://oauth2.googleapis.com/token")
-        .form(&[
-            ("client_id", state.google_client_id.as_str()),
-            ("client_secret", state.google_client_secret.as_str()),
-            ("refresh_token", refresh_token.as_str()),
-            ("grant_type", "refresh_token"),
-        ])
-        .send()
-        .await
-        .map_err(internal_error)?;
-
-    if !token_res.status().is_success() {
-        return Ok(Json(CalendarTodayResponse {
-            connected: false,
-            events: vec![],
-        }));
-    }
-
-    let tokens: GoogleTokenResponse = token_res.json().await.map_err(internal_error)?;
-
-    let wib = FixedOffset::east_opt(7 * 3600).unwrap();
-    let today_wib = Utc::now().with_timezone(&wib).date_naive();
-    let time_min = today_wib
-        .and_hms_opt(0, 0, 0)
-        .unwrap()
-        .and_local_timezone(wib)
-        .unwrap()
-        .to_rfc3339();
-    let time_max = today_wib
-        .and_hms_opt(23, 59, 59)
-        .unwrap()
-        .and_local_timezone(wib)
-        .unwrap()
-        .to_rfc3339();
-
-    let cal_res = state
-        .http
-        .get("https://www.googleapis.com/calendar/v3/calendars/primary/events")
-        .bearer_auth(&tokens.access_token)
-        .query(&[
-            ("timeMin", time_min.as_str()),
-            ("timeMax", time_max.as_str()),
-            ("singleEvents", "true"),
-            ("orderBy", "startTime"),
-            ("timeZone", "Asia/Jakarta"),
-        ])
-        .send()
-        .await
-        .map_err(internal_error)?;
-
-    if !cal_res.status().is_success() {
-        return Ok(Json(CalendarTodayResponse {
-            connected: false,
-            events: vec![],
-        }));
-    }
-
-    let list: GoogleCalendarList = cal_res.json().await.map_err(internal_error)?;
-    let events = list
-        .items
+    let events = items
         .into_iter()
         .map(|item| {
             let start = item
@@ -577,8 +762,106 @@ pub async fn calendar_today(
         })
         .collect();
 
-    Ok(Json(CalendarTodayResponse {
-        connected: true,
+    Ok(Json(CalendarTodayResponse { connected, events }))
+}
+
+pub async fn calendar_events(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Query(query): Query<CalendarRangeQuery>,
+) -> Result<Json<CalendarEventsResponse>, ApiError> {
+    let start_date = query.start.unwrap_or_else(gamification::today_wib);
+    let end_date = query.end.unwrap_or(start_date);
+
+    if end_date < start_date {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Tanggal end tidak boleh sebelum start" })),
+        ));
+    }
+
+    let local_schedules = sqlx::query_as::<_, ScheduleItem>(
+        r#"
+        SELECT id, user_id, title, event_date, start_time, end_time, location_or_note, created_at
+        FROM schedules
+        WHERE user_id = $1 AND event_date >= $2 AND event_date <= $3
+        ORDER BY event_date ASC, start_time ASC NULLS LAST
+        "#,
+    )
+    .bind(auth.user_id)
+    .bind(start_date)
+    .bind(end_date)
+    .fetch_all(&state.db)
+    .await
+    .map_err(internal_error)?;
+
+    let mut events: Vec<UnifiedCalendarEvent> = local_schedules
+        .into_iter()
+        .map(|s| {
+            let start = match &s.start_time {
+                Some(t) if !t.is_empty() => format!("{}T{}:00+07:00", s.event_date, t),
+                _ => s.event_date.to_string(),
+            };
+            let end = match &s.end_time {
+                Some(t) if !t.is_empty() => format!("{}T{}:00+07:00", s.event_date, t),
+                _ => start.clone(),
+            };
+            UnifiedCalendarEvent {
+                id: s.id.to_string(),
+                source: "local".to_string(),
+                title: s.title,
+                date: s.event_date,
+                start_time: s.start_time,
+                end_time: s.end_time,
+                start,
+                end,
+                location_or_note: if s.location_or_note.is_empty() {
+                    None
+                } else {
+                    Some(s.location_or_note)
+                },
+                html_link: None,
+            }
+        })
+        .collect();
+
+    let (google_connected, google_items) =
+        fetch_google_calendar_range(&state, auth.user_id, start_date, end_date).await?;
+
+    for item in google_items {
+        let start = item
+            .start
+            .and_then(|s| s.date_time.or(s.date))
+            .unwrap_or_default();
+        let end = item
+            .end
+            .and_then(|e| e.date_time.or(e.date))
+            .unwrap_or_default();
+        let date = start
+            .get(0..10)
+            .and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
+            .unwrap_or(start_date);
+        let start_time = start.get(11..16).map(|t| t.to_string());
+        let end_time = end.get(11..16).map(|t| t.to_string());
+
+        events.push(UnifiedCalendarEvent {
+            id: item.id.unwrap_or_default(),
+            source: "google".to_string(),
+            title: item.summary.unwrap_or_else(|| "(Tanpa judul)".to_string()),
+            date,
+            start_time,
+            end_time,
+            start,
+            end,
+            location_or_note: item.location,
+            html_link: item.html_link,
+        });
+    }
+
+    events.sort_by(|a, b| a.start.cmp(&b.start).then_with(|| a.title.cmp(&b.title)));
+
+    Ok(Json(CalendarEventsResponse {
+        google_connected,
         events,
     }))
 }

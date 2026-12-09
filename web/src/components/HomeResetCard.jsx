@@ -4,9 +4,9 @@ import {
   createHomeReset,
   deleteHomeReset,
   fetchHomeResets,
-  syncUserStats,
   toggleHomeReset,
 } from "../lib/api";
+import { useAuth } from "../lib/AuthContext";
 import { cn } from "../lib/utils";
 import { Empty } from "./ui";
 
@@ -17,6 +17,7 @@ const DEFAULT_TEMPLATES = [
 ];
 
 export default function HomeResetCard() {
+  const { refreshUser } = useAuth();
   const [items, setItems] = useState([]);
   const [title, setTitle] = useState("");
   const [schedule, setSchedule] = useState("Harian");
@@ -73,10 +74,10 @@ export default function HomeResetCard() {
     setError("");
     try {
       const res = await toggleHomeReset(id);
-      syncUserStats(res);
       setItems((prev) =>
         prev.map((it) => (it.id === id ? { ...it, completed_today: res.completed_today } : it)),
       );
+      await refreshUser();
     } catch (err) {
       setError(err.message || "Gagal memperbarui Home Reset.");
     }
@@ -120,7 +121,7 @@ export default function HomeResetCard() {
             disabled={seeding}
             className="btn btn-ghost w-full text-xs"
           >
-            <Sparkles size={14} className="text-pink-500" />
+            <Sparkles size={14} className="text-brand" />
             {seeding ? "Menambahkan..." : "Isi Template Default"}
           </button>
         </div>

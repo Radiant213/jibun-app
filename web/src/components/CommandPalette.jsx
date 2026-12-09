@@ -1,15 +1,18 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  BookOpen, CalendarDays, Clock, Download, Dumbbell, HeartPulse, LayoutDashboard, ListChecks,
+  BookOpen, CalendarDays, Download, HeartPulse, LayoutDashboard, ListChecks,
   Moon, Search, Settings, Shield, StickyNote, Sun, Target, Users, Wallet,
 } from "lucide-react";
-import { exportAllJson } from "../lib/backup";
+import { useAuth } from "../lib/AuthContext";
+import { exportAllJsonFromApi } from "../lib/backup";
 
 export default function CommandPalette() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
+  const showSnbt = Boolean(user?.preferences?.show_snbt);
 
   useEffect(() => {
     const onKey = (e) => {
@@ -49,18 +52,16 @@ export default function CommandPalette() {
 
   const items = [
     { id: "dash", label: "Buka Dashboard", hint: "Ringkasan hari ini", icon: LayoutDashboard, run: () => go("/") },
-    { id: "health", label: "Buka Health", hint: "Tidur, langkah, HR & mood", icon: HeartPulse, run: () => go("/health") },
-    { id: "shield", label: "Buka Focus Shield", hint: "Timer 5 menit & streak", icon: Shield, run: () => go("/focus-shield") },
-    { id: "cal", label: "Buka Kalender", hint: "Habit check-in & agenda", icon: CalendarDays, run: () => go("/calendar") },
+    { id: "cal", label: "Buka Kalender & Jadwal", hint: "Habit, jadwal lokal & Google Calendar", icon: CalendarDays, run: () => go("/calendar") },
     { id: "tasks", label: "Buka Tugas", hint: "Catatan tugas & deadline", icon: ListChecks, run: () => go("/tasks") },
-    { id: "snbt", label: "Buka Fokus & SNBT", hint: "Timer Pomodoro & skor tryout", icon: BookOpen, run: () => go("/snbt") },
-    { id: "fin", label: "Buka Keuangan", hint: "Transaksi & budget kategori", icon: Wallet, run: () => go("/finance") },
-    { id: "sch", label: "Buka Jadwal Rutin", hint: "Rutinitas mingguan", icon: Clock, run: () => go("/schedule") },
-    { id: "goals", label: "Buka Target Tahunan", hint: "Progres tujuan utama", icon: Target, run: () => go("/goals") },
-    { id: "wrk", label: "Buka Workout", hint: "Program & log latihan", icon: Dumbbell, run: () => go("/workout") },
-    { id: "notes", label: "Buka Catatan & Refleksi", hint: "Brain dump & evaluasi mingguan", icon: StickyNote, run: () => go("/notes") },
-    { id: "social", label: "Buka Sosial & Teman", hint: "Stat bulanan & aktivitas teman", icon: Users, run: () => go("/social") },
-    { id: "set", label: "Buka Pengaturan & Backup", hint: "Export/Import JSON & tema", icon: Settings, run: () => go("/settings") },
+    { id: "focus", label: showSnbt ? "Buka Fokus & SNBT" : "Buka Fokus & Belajar", hint: "Timer Pomodoro & sesi fokus", icon: BookOpen, run: () => go("/focus") },
+    { id: "fin", label: "Buka Keuangan", hint: "Pemasukan & pengeluaran", icon: Wallet, run: () => go("/finance") },
+    { id: "goals", label: "Buka Target", hint: "Progres tujuan utama", icon: Target, run: () => go("/goals") },
+    { id: "health", label: "Buka Health & Workout", hint: "Ringkasan kesehatan & riwayat latihan", icon: HeartPulse, run: () => go("/health") },
+    { id: "notes", label: "Buka Catatan", hint: "Catatan cepat & ide", icon: StickyNote, run: () => go("/notes") },
+    { id: "shield", label: "Buka Focus Shield", hint: "Tracker & timer 5 menit", icon: Shield, run: () => go("/focus-shield") },
+    { id: "social", label: "Buka Sosial & Teman", hint: "Leaderboard mingguan & colek", icon: Users, run: () => go("/social") },
+    { id: "set", label: "Buka Pengaturan & Backup", hint: "Profil, @username, Google & export", icon: Settings, run: () => go("/settings") },
     {
       id: "theme",
       label: "Ganti Tema (Terang / Gelap)",
@@ -71,11 +72,11 @@ export default function CommandPalette() {
     {
       id: "exp",
       label: "Export Backup JSON",
-      hint: "Unduh seluruh data Jibun",
+      hint: "Unduh seluruh data Jibun dari server",
       icon: Download,
-      run: () => {
-        exportAllJson();
+      run: async () => {
         setOpen(false);
+        await exportAllJsonFromApi();
       },
     },
   ];

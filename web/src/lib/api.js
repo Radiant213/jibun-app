@@ -1,49 +1,17 @@
 const rawApiUrl = (import.meta.env.VITE_API_URL ?? "http://localhost:8080").trim();
 const API_URL = rawApiUrl.replace(/\/+$/, "").replace(/\/api$/, "");
 const TOKEN_KEY = "jibun:token";
-const USER_KEY = "jibun:user";
 
 export function getToken() {
   return localStorage.getItem(TOKEN_KEY) || "";
 }
 
-export function getStoredUser() {
-  try {
-    const raw = localStorage.getItem(USER_KEY);
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
-}
-
-export function setAuthSession(token, user) {
+export function setAuthToken(token) {
   localStorage.setItem(TOKEN_KEY, token);
-  localStorage.setItem(USER_KEY, JSON.stringify(user));
-  if (user?.name) {
-    localStorage.setItem("jibun:profile_name", JSON.stringify(user.name));
-  }
-  window.dispatchEvent(new Event("jibun:profile-change"));
 }
 
-export function clearAuthSession() {
+export function clearAuthToken() {
   localStorage.removeItem(TOKEN_KEY);
-  localStorage.removeItem(USER_KEY);
-  window.dispatchEvent(new Event("jibun:profile-change"));
-}
-
-export function syncUserStats(stats) {
-  if (!stats || typeof stats.total_xp !== "number") return;
-  const user = getStoredUser();
-  if (!user) return;
-  const updated = {
-    ...user,
-    total_xp: stats.total_xp,
-    current_streak: stats.current_streak,
-    longest_streak: stats.longest_streak ?? user.longest_streak,
-    streak_freezes: stats.streak_freezes ?? user.streak_freezes,
-  };
-  localStorage.setItem(USER_KEY, JSON.stringify(updated));
-  window.dispatchEvent(new Event("jibun:profile-change"));
 }
 
 const PUBLIC_AUTH_PATHS = new Set([
@@ -68,7 +36,7 @@ async function request(path, options = {}) {
   });
 
   if (res.status === 401 && !PUBLIC_AUTH_PATHS.has(path)) {
-    clearAuthSession();
+    clearAuthToken();
     const p = window.location.pathname;
     if (p !== "/login" && p !== "/register" && p !== "/forgot-password") {
       window.location.replace("/login");
@@ -91,6 +59,7 @@ async function request(path, options = {}) {
   return res.json();
 }
 
+// --- Auth & Profile ---
 export function registerUser({ name, email, password }) {
   return request("/api/auth/register", {
     method: "POST",
@@ -130,14 +99,30 @@ export function fetchMe() {
   return request("/api/auth/me");
 }
 
-export function fetchCalendarToday() {
-  return request("/api/calendar/today");
+export function updateProfile(payload) {
+  return request("/api/auth/profile", {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
 }
 
-export function checkHealth() {
-  return request("/api/health");
+// --- Calendar ---
+export function connectGoogleCalendar(code) {
+  return request("/api/calendar/connect", {
+    method: "POST",
+    body: JSON.stringify({ code }),
+  });
 }
 
+export function fetchCalendarEvents(start, end) {
+  const params = new URLSearchParams();
+  if (start) params.set("start", start);
+  if (end) params.set("end", end);
+  const qs = params.toString();
+  return request(`/api/calendar/events${qs ? `?${qs}` : ""}`);
+}
+
+// --- Habits ---
 export function fetchHabits() {
   return request("/api/habits");
 }
@@ -154,9 +139,7 @@ export function createHabit({ title, category, target_frequency = 1 }) {
 }
 
 export function deleteHabit(id) {
-  return request(`/api/habits/${id}`, {
-    method: "DELETE",
-  });
+  return request(`/api/habits/${id}`, { method: "DELETE" });
 }
 
 export function toggleHabitCheckin(id, note = null) {
@@ -206,16 +189,27 @@ export function toggleHomeReset(id) {
   return request(`/api/home-resets/${id}/toggle`, { method: "POST" });
 }
 
-// --- Focus Shield ---
+// --- Focus Shield (Multi-Tracker) ---
 export function fetchFocusShield() {
   return request("/api/focus-shield");
 }
 
-export function resetFocusShield(label = null) {
-  return request("/api/focus-shield/reset", {
+export function createFocusShield(label) {
+  return request("/api/focus-shield", {
     method: "POST",
     body: JSON.stringify({ label }),
   });
+}
+
+export function resetFocusShield(id, label = null) {
+  return request(`/api/focus-shield/${id}/reset`, {
+    method: "POST",
+    body: JSON.stringify({ label }),
+  });
+}
+
+export function deleteFocusShield(id) {
+  return request(`/api/focus-shield/${id}`, { method: "DELETE" });
 }
 
 export function logFocusUrge({ trigger_tag, action_taken, survived = true }) {
@@ -225,7 +219,7 @@ export function logFocusUrge({ trigger_tag, action_taken, survived = true }) {
   });
 }
 
-// --- Health & Daily Check-in ---
+// --- Health & Workouts ---
 export function fetchHealthSummary() {
   return request("/api/health/summary");
 }
@@ -234,5 +228,173 @@ export function upsertHealthCheckin(payload) {
   return request("/api/health/checkin", {
     method: "POST",
     body: JSON.stringify(payload),
+  });
+}
+
+export function fetchWorkouts() {
+  return request("/api/workouts");
+}
+
+export function createWorkout(payload) {
+  return request("/api/workouts", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteWorkout(id) {
+  return request(`/api/workouts/${id}`, { method: "DELETE" });
+}
+
+// --- Tasks ---
+export function fetchTasks() {
+  return request("/api/tasks");
+}
+
+export function createTask(payload) {
+  return request("/api/tasks", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateTask(id, payload) {
+  return request(`/api/tasks/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteTask(id) {
+  return request(`/api/tasks/${id}`, { method: "DELETE" });
+}
+
+// --- Goals ---
+export function fetchGoals() {
+  return request("/api/goals");
+}
+
+export function createGoal(payload) {
+  return request("/api/goals", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateGoal(id, payload) {
+  return request(`/api/goals/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteGoal(id) {
+  return request(`/api/goals/${id}`, { method: "DELETE" });
+}
+
+// --- Schedules ---
+export function fetchSchedules(start, end) {
+  const params = new URLSearchParams();
+  if (start) params.set("start", start);
+  if (end) params.set("end", end);
+  const qs = params.toString();
+  return request(`/api/schedules${qs ? `?${qs}` : ""}`);
+}
+
+export function createSchedule(payload) {
+  return request("/api/schedules", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteSchedule(id) {
+  return request(`/api/schedules/${id}`, { method: "DELETE" });
+}
+
+// --- Notes ---
+export function fetchNotes() {
+  return request("/api/notes");
+}
+
+export function createNote(payload) {
+  return request("/api/notes", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateNote(id, payload) {
+  return request(`/api/notes/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteNote(id) {
+  return request(`/api/notes/${id}`, { method: "DELETE" });
+}
+
+// --- Transactions ---
+export function fetchTransactions(month) {
+  const qs = month ? `?month=${encodeURIComponent(month)}` : "";
+  return request(`/api/transactions${qs}`);
+}
+
+export function createTransaction(payload) {
+  return request("/api/transactions", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteTransaction(id) {
+  return request(`/api/transactions/${id}`, { method: "DELETE" });
+}
+
+// --- Focus Sessions ---
+export function fetchFocusSessions() {
+  return request("/api/focus-sessions");
+}
+
+export function createFocusSession(payload) {
+  return request("/api/focus-sessions", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteFocusSession(id) {
+  return request(`/api/focus-sessions/${id}`, { method: "DELETE" });
+}
+
+// --- Social ---
+export function searchUsers(q) {
+  return request(`/api/social/search?q=${encodeURIComponent(q)}`);
+}
+
+export function requestFriend(payload) {
+  return request("/api/social/friends/request", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function acceptFriend(id) {
+  return request(`/api/social/friends/${id}/accept`, { method: "POST" });
+}
+
+export function deleteFriend(id) {
+  return request(`/api/social/friends/${id}`, { method: "DELETE" });
+}
+
+export function fetchSocialOverview() {
+  return request("/api/social/overview");
+}
+
+export function nudgeFriend(friendId, message = null) {
+  return request(`/api/social/nudge/${friendId}`, {
+    method: "POST",
+    body: JSON.stringify(message ? { message } : {}),
   });
 }

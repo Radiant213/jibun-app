@@ -3,10 +3,12 @@ import { Link, useNavigate } from "react-router-dom";
 import { Eye, EyeOff, Lock, Mail, ShieldCheck } from "lucide-react";
 import AuthLayout from "../components/AuthLayout";
 import GoogleButton from "../components/GoogleButton";
-import { loginUser, setAuthSession } from "../lib/api";
+import { loginUser } from "../lib/api";
+import { useAuth } from "../lib/AuthContext";
 
 export default function LoginPage() {
   const navigate = useNavigate();
+  const { applySession } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPw, setShowPw] = useState(false);
@@ -19,7 +21,7 @@ export default function LoginPage() {
     setError("");
     try {
       const data = await loginUser({ email, password });
-      setAuthSession(data.token, data.user);
+      applySession(data.token, data.user);
       navigate("/", { replace: true });
     } catch (err) {
       setError(err.message || "Gagal masuk. Periksa email dan password.");
@@ -64,7 +66,7 @@ export default function LoginPage() {
         <div>
           <div className="mb-1 flex items-center justify-between">
             <label htmlFor="login-pw" className="label mb-0">Password</label>
-            <Link to="/forgot-password" className="text-xs font-medium text-pink-600 hover:underline dark:text-pink-400">
+            <Link to="/forgot-password" className="text-xs font-medium text-brand hover:underline dark:text-coral">
               Lupa password?
             </Link>
           </div>
@@ -107,7 +109,7 @@ export default function LoginPage() {
 
         <p className="text-center text-xs text-muted">
           Belum punya akun?{" "}
-          <Link to="/register" className="font-semibold text-pink-600 hover:underline dark:text-pink-400">
+          <Link to="/register" className="font-semibold text-brand hover:underline dark:text-coral">
             Daftar dulu
           </Link>
         </p>

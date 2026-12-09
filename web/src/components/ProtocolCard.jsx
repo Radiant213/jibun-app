@@ -1,16 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { Gamepad2, Lock, Plus, ShieldCheck, Trash2 } from "lucide-react";
-import {
-  createProtocol,
-  deleteProtocol,
-  fetchProtocols,
-  syncUserStats,
-  toggleProtocol,
-} from "../lib/api";
+import { createProtocol, deleteProtocol, fetchProtocols, toggleProtocol } from "../lib/api";
+import { useAuth } from "../lib/AuthContext";
 import { cn } from "../lib/utils";
 import { Empty } from "./ui";
 
 export default function ProtocolCard() {
+  const { refreshUser } = useAuth();
   const [data, setData] = useState({
     today_mode: "weekday",
     play_unlocked: false,
@@ -66,9 +62,8 @@ export default function ProtocolCard() {
   const handleToggle = async (id) => {
     setError("");
     try {
-      const res = await toggleProtocol(id);
-      syncUserStats(res);
-      await load();
+      await toggleProtocol(id);
+      await Promise.all([load(), refreshUser()]);
     } catch (err) {
       setError(err.message || "Gagal memperbarui protokol.");
     }
@@ -92,7 +87,7 @@ export default function ProtocolCard() {
     <section className="card space-y-4 md:col-span-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex items-center gap-2.5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-2xl bg-pink-500/15 text-pink-600 dark:text-pink-300">
+          <span className="flex h-9 w-9 items-center justify-center rounded-2xl bg-brand/15 text-brand dark:text-coral">
             <ShieldCheck size={18} />
           </span>
           <div>
@@ -171,7 +166,7 @@ export default function ProtocolCard() {
                   {it.title}
                 </span>
                 {it.is_mandatory && (
-                  <span className="rounded-full bg-pink-500/10 px-2 py-0.5 text-[10px] font-semibold text-pink-600 dark:text-pink-300">
+                  <span className="rounded-full bg-brand/10 px-2 py-0.5 text-[10px] font-semibold text-brand dark:text-coral">
                     Wajib
                   </span>
                 )}
