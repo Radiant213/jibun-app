@@ -7,7 +7,7 @@ import {
   createWorkout, deleteWorkout, fetchHealthSummary, fetchWorkouts, upsertHealthCheckin,
 } from "../lib/api";
 import { useAuth } from "../lib/AuthContext";
-import { cn } from "../lib/utils";
+import { cn, formatDurationMinutes } from "../lib/utils";
 
 const INITIAL_HEALTH = {
   sleep_hours: "7",
@@ -143,6 +143,9 @@ export default function HealthPage() {
   const avgHr = hrRows.length
     ? Math.round(hrRows.reduce((s, r) => s + r.heart_rate_avg, 0) / hrRows.length)
     : "—";
+  const todayYoutube = Number(summary.today?.youtube_minutes) || 0;
+  const chartHistory = [...history].slice(0, 7).reverse();
+  const maxChartYt = Math.max(60, ...chartHistory.map((r) => Number(r.youtube_minutes) || 0));
 
   const totalWorkoutMins = workouts.reduce((s, w) => s + w.duration_minutes, 0);
   const totalCalories = workouts.reduce((s, w) => s + w.calories, 0);
@@ -185,7 +188,7 @@ export default function HealthPage() {
 
       {tab === "health" ? (
         <>
-          <div className="mb-5 grid gap-3 sm:grid-cols-4">
+          <div className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <div className="card !p-4">
               <p className="flex items-center gap-1.5 text-xs text-muted"><Moon size={13} className="text-sky" /> Rata-rata Tidur</p>
               <p className="mt-1 font-display text-2xl font-bold">{avgSleep} jam</p>
@@ -201,6 +204,17 @@ export default function HealthPage() {
             <div className="card !p-4">
               <p className="flex items-center gap-1.5 text-xs text-muted"><Smile size={13} className="text-amber-500" /> Rata-rata Mood</p>
               <p className="mt-1 font-display text-2xl font-bold">{avgMood} / 5</p>
+            </div>
+            <div className="card !p-4 sm:col-span-2 lg:col-span-1">
+              <p className="flex items-center gap-1.5 text-xs text-muted"><Tv size={13} className="text-brand" /> YouTube Hari Ini</p>
+              {todayYoutube > 0 ? (
+                <p className="mt-1 font-display text-2xl font-bold">{formatDurationMinutes(todayYoutube)}</p>
+              ) : (
+                <>
+                  <p className="mt-1 font-display text-2xl font-bold">0 mnt</p>
+                  <p className="text-[11px] text-muted">Tersinkron dari Jibun Mobile</p>
+                </>
+              )}
             </div>
           </div>
 
@@ -251,8 +265,48 @@ export default function HealthPage() {
               </button>
             </form>
 
-            <section className="card lg:col-span-2">
-              <h2 className="mb-3 text-lg font-semibold">Histori 7 Hari Terakhir</h2>
+            <section className="card space-y-4 lg:col-span-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-semibold">Histori 7 Hari Terakhir</h2>
+                <span className="text-xs text-muted">Termasuk durasi YouTube dari Jibun Mobile</span>
+              </div>
+
+              {!loading && chartHistory.length > 0 && (
+                <div className="rounded-2xl border border-line/70 bg-paper/60 p-3.5">
+                  <div className="mb-2 flex items-center justify-between text-xs">
+                    <span className="flex items-center gap-1.5 font-medium text-ink">
+                      <Tv size={13} className="text-brand" /> Grafik Durasi YouTube (7 Hari)
+                    </span>
+                    <span className="text-muted">Skala maks {formatDurationMinutes(maxChartYt)}</span>
+                  </div>
+                  <div className="grid grid-cols-7 items-end gap-2 pt-2">
+                    {chartHistory.map((item) => {
+                      const mins = Number(item.youtube_minutes) || 0;
+                      const heightPct = mins > 0 ? Math.max(10, Math.round((mins / maxChartYt) * 100)) : 4;
+                      return (
+                        <div key={`yt-${item.id}`} className="flex flex-col items-center gap-1.5">
+                          <span className="text-[10px] font-medium text-muted">
+                            {formatDurationMinutes(mins)}
+                          </span>
+                          <div className="flex h-20 w-full items-end rounded-lg bg-surface/80 p-1">
+                            <div
+                              className={cn(
+                                "w-full rounded-md transition-all",
+                                mins > 0
+                                  ? "bg-gradient-to-t from-brand via-coral to-gold"
+                                  : "bg-line/70"
+                              )}
+                              style={{ height: `${heightPct}%` }}
+                            />
+                          </div>
+                          <span className="text-[10px] text-muted">{item.checkin_date.slice(5)}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {loading ? (
                 <p className="py-6 text-sm text-muted">Memuat histori kesehatan...</p>
               ) : history.length === 0 ? (
@@ -271,7 +325,10 @@ export default function HealthPage() {
                         <span className="chip">{item.workout_minutes} mnt workout</span>
                         {item.heart_rate_avg && <span className="chip">{item.heart_rate_avg} bpm</span>}
                         <span className="inline-flex items-center gap-1 rounded-full bg-paper px-2.5 py-0.5 text-xs text-muted">
-                          <Tv size={11} /> {item.youtube_minutes} mnt
+                          <Tv size={11} />{" "}
+                          {item.youtube_minutes > 0
+                            ? formatDurationMinutes(item.youtube_minutes)
+                            : "0 mnt • Jibun Mobile"}
                         </span>
                       </div>
                     </article>
@@ -350,7 +407,15 @@ export default function HealthPage() {
                       <div>
                         <div className="flex items-center gap-2">
                           <span className="font-semibold">{w.workout_type}</span>
-                          <span className="rounded-full bg-paper px-2 py-0.5 text-[10px] font-medium text-muted">{w.source}</span>
+                          {w.source === "health_connect" ? (
+                            <span className="inline-flex items-center rounded-full border border-coral/35 bg-gradient-to-r from-brand/15 to-gold/20 px-2.5 py-0.5 text-[10px] font-semibold text-brand dark:border-gold/30 dark:text-gold">
+                              Health Connect
+                            </span>
+                          ) : (
+                            <span className="rounded-full bg-paper px-2 py-0.5 text-[10px] font-medium text-muted">
+                              Manual
+                            </span>
+                          )}
                         </div>
                         <p className="text-xs text-muted">
                           {w.workout_date}

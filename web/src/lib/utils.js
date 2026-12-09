@@ -19,6 +19,14 @@ export function cn(...c) {
   return c.filter(Boolean).join(" ");
 }
 
+export function formatDurationMinutes(minutes) {
+  const mins = Math.max(0, Math.round(Number(minutes) || 0));
+  if (mins < 60) return `${mins} mnt`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return m > 0 ? `${h}j ${m}m` : `${h}j`;
+}
+
 export function daysLeft(deadline) {
   const end = new Date(deadline);
   const now = new Date();
