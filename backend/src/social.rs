@@ -454,5 +454,60 @@ pub async fn nudge_friend(
     .await
     .map_err(internal_error)?;
 
+    // Pengiriman push berjalan di background agar kegagalan jaringan ke Expo tidak menggagalkan response API.
+    if let Ok((Some(push_token), sender_label)) = sqlx::query_as::<_, (Option<String>, Option<String>)>(
+        r#"
+        SELECT
+            (SELECT expo_push_token FROM users WHERE id = $1),
+            (SELECT COALESCE('@' || NULLIF(username, ''), name) FROM users WHERE id = $2)
+        "#,
+    )
+    .bind(friend_id)
+    .bind(auth.user_id)
+    .fetch_one(&state.db)
+    .await
+    {
+        let clean_token = push_token.trim().to_string();
+        if !clean_token.is_empty() {
+            let title = format!(
+                "Colekan dari {}!",
+                sender_label.unwrap_or_else(|| "temanmu".to_string())
+            );
+            let http = state.http.clone();
+            let nudge_body = message.clone();
+            tokio::spawn(async move {
+                let payload = json!({
+                    "to": clean_token,
+                    "title": title,
+                    "body": nudge_body,
+                    "sound": "default",
+                });
+                match http
+                    .post("https://exp.host/--/api/v2/push/send")
+                    .header("Accept", "application/json")
+                    .json(&payload)
+                    .send()
+                    .await
+                {
+                    Ok(resp) if !resp.status().is_success() => {
+                        let status = resp.status();
+                        let text = resp.text().await.unwrap_or_default();
+                        eprintln!(
+                            "Warning: Expo push gagal (status {}) untuk user {}: {}",
+                            status, friend_id, text
+                        );
+                    }
+                    Err(err) => {
+                        eprintln!(
+                            "Warning: gagal mengirim push notification ke user {}: {}",
+                            friend_id, err
+                        );
+                    }
+                    Ok(_) => {}
+                }
+            });
+        }
+    }
+
     Ok((StatusCode::CREATED, Json(nudge)))
 }

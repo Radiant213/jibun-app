@@ -62,6 +62,11 @@ pub struct UpdateProfilePayload {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct PushTokenPayload {
+    pub token: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct GoogleAuthPayload {
     pub code: String,
 }
@@ -492,6 +497,7 @@ pub struct UpdateFocusSessionPayload {
 pub struct WorkoutLogItem {
     pub id: Uuid,
     pub user_id: Uuid,
+    pub external_id: Option<String>,
     pub workout_type: String,
     pub duration_minutes: i32,
     pub calories: i32,
@@ -499,6 +505,32 @@ pub struct WorkoutLogItem {
     pub workout_date: NaiveDate,
     pub note: String,
     pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SyncWorkoutItem {
+    pub external_id: String,
+    pub workout_type: String,
+    pub duration_minutes: Option<i32>,
+    pub calories: Option<i32>,
+    pub source: Option<String>,
+    pub workout_date: Option<NaiveDate>,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub enum SyncWorkoutsPayload {
+    List(Vec<SyncWorkoutItem>),
+    Wrapped { workouts: Vec<SyncWorkoutItem> },
+}
+
+#[derive(Debug, Serialize)]
+pub struct SyncWorkoutsResponse {
+    pub inserted_count: usize,
+    pub skipped_count: usize,
+    pub xp_earned: i32,
+    pub workouts: Vec<WorkoutLogItem>,
 }
 
 #[derive(Debug, Deserialize)]

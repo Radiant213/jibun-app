@@ -16,9 +16,10 @@ use crate::{
     models::{
         CalendarRangeQuery, CreateFocusSessionPayload, CreateGoalPayload, CreateNotePayload,
         CreateSchedulePayload, CreateTaskPayload, CreateTransactionPayload, CreateWorkoutPayload,
-        FocusSessionItem, GoalItem, NoteItem, ScheduleItem, TaskItem, TransactionItem,
-        UpdateFocusSessionPayload, UpdateGoalPayload, UpdateNotePayload, UpdateSchedulePayload,
-        UpdateTaskPayload, UpdateTransactionPayload, UpdateWorkoutPayload, WorkoutLogItem,
+        FocusSessionItem, GoalItem, NoteItem, ScheduleItem, SyncWorkoutsPayload,
+        SyncWorkoutsResponse, TaskItem, TransactionItem, UpdateFocusSessionPayload,
+        UpdateGoalPayload, UpdateNotePayload, UpdateSchedulePayload, UpdateTaskPayload,
+        UpdateTransactionPayload, UpdateWorkoutPayload, WorkoutLogItem,
     },
 };
 
@@ -974,7 +975,7 @@ pub async fn list_workouts(
 ) -> Result<Json<Vec<WorkoutLogItem>>, ApiError> {
     let items = sqlx::query_as::<_, WorkoutLogItem>(
         r#"
-        SELECT id, user_id, workout_type, duration_minutes, calories, source, workout_date, note, created_at
+        SELECT id, user_id, external_id, workout_type, duration_minutes, calories, source, workout_date, note, created_at
         FROM workout_logs
         WHERE user_id = $1
         ORDER BY workout_date DESC, created_at DESC
@@ -1016,7 +1017,7 @@ pub async fn create_workout(
         r#"
         INSERT INTO workout_logs (user_id, workout_type, duration_minutes, calories, source, workout_date, note)
         VALUES ($1, $2, $3, $4, $5, $6, $7)
-        RETURNING id, user_id, workout_type, duration_minutes, calories, source, workout_date, note, created_at
+        RETURNING id, user_id, external_id, workout_type, duration_minutes, calories, source, workout_date, note, created_at
         "#,
     )
     .bind(auth.user_id)
@@ -1037,6 +1038,82 @@ pub async fn create_workout(
     Ok((StatusCode::CREATED, Json(item)))
 }
 
+pub async fn sync_workouts(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Json(payload): Json<SyncWorkoutsPayload>,
+) -> Result<Json<SyncWorkoutsResponse>, ApiError> {
+    let items = match payload {
+        SyncWorkoutsPayload::List(list) => list,
+        SyncWorkoutsPayload::Wrapped { workouts } => workouts,
+    };
+
+    let mut inserted_workouts = Vec::new();
+    let mut skipped_count = 0usize;
+
+    for raw in items {
+        let external_id = raw.external_id.trim();
+        let workout_type = raw.workout_type.trim();
+        if external_id.is_empty() || workout_type.is_empty() {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "external_id dan workout_type wajib diisi saat sinkronisasi" })),
+            ));
+        }
+
+        let duration_minutes = raw.duration_minutes.unwrap_or(0).max(0);
+        let calories = raw.calories.unwrap_or(0).max(0);
+        let source = raw
+            .source
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("health_connect");
+        let workout_date = raw.workout_date.unwrap_or_else(gamification::today_wib);
+        let note = raw.note.unwrap_or_default().trim().to_string();
+
+        // Klausa WHERE di ON CONFLICT wajib menyamai partial unique index agar PostgreSQL bisa melakukan dedup.
+        let inserted = sqlx::query_as::<_, WorkoutLogItem>(
+            r#"
+            INSERT INTO workout_logs (user_id, external_id, workout_type, duration_minutes, calories, source, workout_date, note)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            ON CONFLICT (user_id, external_id) WHERE external_id IS NOT NULL DO NOTHING
+            RETURNING id, user_id, external_id, workout_type, duration_minutes, calories, source, workout_date, note, created_at
+            "#,
+        )
+        .bind(auth.user_id)
+        .bind(external_id)
+        .bind(workout_type)
+        .bind(duration_minutes)
+        .bind(calories)
+        .bind(source)
+        .bind(workout_date)
+        .bind(&note)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(internal_error)?;
+
+        match inserted {
+            Some(row) => inserted_workouts.push(row),
+            None => skipped_count += 1,
+        }
+    }
+
+    let xp_earned = (inserted_workouts.len() as i32) * 20;
+    if xp_earned > 0 {
+        gamification::apply_xp_and_streak(&state.db, auth.user_id, "workout_sync", xp_earned)
+            .await
+            .map_err(internal_error)?;
+    }
+
+    Ok(Json(SyncWorkoutsResponse {
+        inserted_count: inserted_workouts.len(),
+        skipped_count,
+        xp_earned,
+        workouts: inserted_workouts,
+    }))
+}
+
 pub async fn update_workout(
     auth: AuthUser,
     State(state): State<AppState>,
@@ -1044,7 +1121,7 @@ pub async fn update_workout(
     Json(payload): Json<UpdateWorkoutPayload>,
 ) -> Result<Json<WorkoutLogItem>, ApiError> {
     let existing = sqlx::query_as::<_, WorkoutLogItem>(
-        "SELECT id, user_id, workout_type, duration_minutes, calories, source, workout_date, note, created_at FROM workout_logs WHERE id = $1 AND user_id = $2",
+        "SELECT id, user_id, external_id, workout_type, duration_minutes, calories, source, workout_date, note, created_at FROM workout_logs WHERE id = $1 AND user_id = $2",
     )
     .bind(workout_id)
     .bind(auth.user_id)
@@ -1085,7 +1162,7 @@ pub async fn update_workout(
         UPDATE workout_logs
         SET workout_type = $1, duration_minutes = $2, calories = $3, source = $4, workout_date = $5, note = $6
         WHERE id = $7 AND user_id = $8
-        RETURNING id, user_id, workout_type, duration_minutes, calories, source, workout_date, note, created_at
+        RETURNING id, user_id, external_id, workout_type, duration_minutes, calories, source, workout_date, note, created_at
         "#,
     )
     .bind(&workout_type)

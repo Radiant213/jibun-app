@@ -1,0 +1,148 @@
+import React, { useState } from "react";
+import {
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import JibunLogo from "../components/JibunLogo";
+import { loginUser } from "../lib/api";
+import { useAuth } from "../lib/AuthContext";
+import { useTheme } from "../lib/ThemeContext";
+import { RADII } from "../theme";
+
+export default function LoginScreen({ navigation }) {
+  const { colors } = useTheme();
+  const { applySession } = useAuth();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  const handleLogin = async () => {
+    if (!email.trim() || !password) return;
+    setLoading(true);
+    setError("");
+    try {
+      const res = await loginUser({ email: email.trim(), password });
+      await applySession(res.token, res.user);
+    } catch (err) {
+      setError(err.message || "Gagal masuk. Periksa email dan password.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <SafeAreaView style={[styles.safe, { backgroundColor: colors.bg }]}>
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+      >
+        <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+          <View style={styles.logoWrap}>
+            <View style={[styles.logoBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <JibunLogo size={52} />
+            </View>
+            <Text style={[styles.brandTitle, { color: colors.text }]}>Jibun</Text>
+            <Text style={[styles.brandSub, { color: colors.textMuted }]}>
+              Pendamping harian untuk habit, fokus &amp; target
+            </Text>
+          </View>
+
+          <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+            <Text style={[styles.heading, { color: colors.text }]}>Masuk ke Akun</Text>
+
+            <Text style={[styles.label, { color: colors.textMuted }]}>Email</Text>
+            <TextInput
+              style={[styles.input, { backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
+              placeholder="nama@email.com"
+              placeholderTextColor={colors.textMuted}
+              autoCapitalize="none"
+              keyboardType="email-address"
+              value={email}
+              onChangeText={setEmail}
+            />
+
+            <Text style={[styles.label, { color: colors.textMuted }]}>Password</Text>
+            <TextInput
+              style={[styles.input, { backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
+              placeholder="Password"
+              placeholderTextColor={colors.textMuted}
+              secureTextEntry
+              value={password}
+              onChangeText={setPassword}
+            />
+
+            {!!error && (
+              <View style={[styles.errorBox, { backgroundColor: `${colors.danger}18` }]}>
+                <Text style={[styles.errorText, { color: colors.danger }]}>{error}</Text>
+              </View>
+            )}
+
+            <Pressable
+              onPress={handleLogin}
+              disabled={loading || !email.trim() || !password}
+              style={({ pressed }) => [
+                styles.primaryBtn,
+                { backgroundColor: colors.brand, opacity: loading || !email.trim() || !password ? 0.55 : pressed ? 0.88 : 1 },
+              ]}
+            >
+              {loading ? (
+                <ActivityIndicator color="#FFFFFF" />
+              ) : (
+                <Text style={styles.primaryBtnText}>Masuk</Text>
+              )}
+            </Pressable>
+
+            <Pressable onPress={() => navigation.navigate("Register")} style={styles.linkBtn}>
+              <Text style={[styles.linkText, { color: colors.textMuted }]}>
+                Belum punya akun? <Text style={{ color: colors.brand, fontWeight: "700" }}>Daftar dulu</Text>
+              </Text>
+            </Pressable>
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: { flex: 1 },
+  flex: { flex: 1 },
+  container: { flexGrow: 1, justifyContent: "center", padding: 22 },
+  logoWrap: { alignItems: "center", marginBottom: 24 },
+  logoBox: {
+    width: 74,
+    height: 74,
+    borderRadius: 22,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 12,
+  },
+  brandTitle: { fontSize: 30, fontWeight: "800", letterSpacing: -0.5 },
+  brandSub: { fontSize: 13, marginTop: 4, textAlign: "center" },
+  card: { borderRadius: RADII.lg, borderWidth: 1, padding: 20 },
+  heading: { fontSize: 20, fontWeight: "700", marginBottom: 14 },
+  label: { fontSize: 12, fontWeight: "600", marginBottom: 6, marginTop: 10 },
+  input: { borderWidth: 1, borderRadius: RADII.md, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15 },
+  errorBox: { borderRadius: RADII.sm, padding: 10, marginTop: 14 },
+  errorText: { fontSize: 13, fontWeight: "600" },
+  primaryBtn: {
+    borderRadius: RADII.md,
+    paddingVertical: 14,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 18,
+  },
+  primaryBtnText: { color: "#FFFFFF", fontSize: 15, fontWeight: "700" },
+  linkBtn: { marginTop: 16, alignItems: "center" },
+  linkText: { fontSize: 13 },
+});

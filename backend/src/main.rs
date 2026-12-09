@@ -73,6 +73,7 @@ async fn main() {
         .route("/api/auth/reset-password", post(handlers::reset_password))
         .route("/api/auth/me", get(handlers::me))
         .route("/api/auth/profile", patch(handlers::update_profile))
+        .route("/api/auth/push-token", post(handlers::save_push_token))
         .route("/api/calendar/connect", post(handlers::connect_google_calendar))
         .route("/api/calendar/today", get(handlers::calendar_today))
         .route("/api/calendar/events", get(handlers::calendar_events))
@@ -182,6 +183,7 @@ async fn main() {
             "/api/workouts",
             get(modules::list_workouts).post(modules::create_workout),
         )
+        .route("/api/workouts/sync", post(modules::sync_workouts))
         .route(
             "/api/workouts/:id",
             patch(modules::update_workout)

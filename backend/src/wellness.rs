@@ -639,29 +639,39 @@ pub async fn upsert_health_checkin(
     Json(payload): Json<UpsertHealthPayload>,
 ) -> Result<Json<DailyCheckin>, ApiError> {
     let checkin_date = payload.checkin_date.unwrap_or_else(gamification::today_wib);
-    let sleep_hours = payload.sleep_hours.unwrap_or(0.0).clamp(0.0, 24.0);
-    let steps = payload.steps.unwrap_or(0).max(0);
-    let workout_minutes = payload.workout_minutes.unwrap_or(0).max(0);
-    let mood_score = payload.mood_score.unwrap_or(3).clamp(1, 5);
-    let energy_score = payload.energy_score.unwrap_or(3).clamp(1, 5);
-    let youtube_minutes = payload.youtube_minutes.unwrap_or(0).max(0);
+    let sleep_hours = payload.sleep_hours.map(|v| v.clamp(0.0, 24.0));
+    let steps = payload.steps.map(|v| v.max(0));
+    let workout_minutes = payload.workout_minutes.map(|v| v.max(0));
+    let mood_score = payload.mood_score.map(|v| v.clamp(1, 5));
+    let energy_score = payload.energy_score.map(|v| v.clamp(1, 5));
+    let youtube_minutes = payload.youtube_minutes.map(|v| v.max(0));
     let heart_rate_avg = payload.heart_rate_avg.filter(|&hr| hr > 0);
 
+    // COALESCE mempertahankan nilai kolom sebelumnya jika field tertentu tidak ikut dikirim (partial upsert).
     let row = sqlx::query_as::<_, DailyCheckin>(
         r#"
         INSERT INTO daily_checkins (
             user_id, checkin_date, sleep_hours, steps, workout_minutes,
             mood_score, energy_score, youtube_minutes, heart_rate_avg
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        VALUES (
+            $1, $2,
+            COALESCE($3::real, 0.0::real),
+            COALESCE($4::integer, 0),
+            COALESCE($5::integer, 0),
+            COALESCE($6::integer, 3),
+            COALESCE($7::integer, 3),
+            COALESCE($8::integer, 0),
+            $9::integer
+        )
         ON CONFLICT (user_id, checkin_date) DO UPDATE SET
-            sleep_hours = EXCLUDED.sleep_hours,
-            steps = EXCLUDED.steps,
-            workout_minutes = EXCLUDED.workout_minutes,
-            mood_score = EXCLUDED.mood_score,
-            energy_score = EXCLUDED.energy_score,
-            youtube_minutes = EXCLUDED.youtube_minutes,
-            heart_rate_avg = EXCLUDED.heart_rate_avg
+            sleep_hours = COALESCE($3::real, daily_checkins.sleep_hours),
+            steps = COALESCE($4::integer, daily_checkins.steps),
+            workout_minutes = COALESCE($5::integer, daily_checkins.workout_minutes),
+            mood_score = COALESCE($6::integer, daily_checkins.mood_score),
+            energy_score = COALESCE($7::integer, daily_checkins.energy_score),
+            youtube_minutes = COALESCE($8::integer, daily_checkins.youtube_minutes),
+            heart_rate_avg = COALESCE($9::integer, daily_checkins.heart_rate_avg)
         RETURNING
             id, user_id, checkin_date, sleep_hours, steps, workout_minutes,
             mood_score, energy_score, youtube_minutes, heart_rate_avg, created_at

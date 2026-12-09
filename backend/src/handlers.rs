@@ -17,9 +17,9 @@ use crate::{
     models::{
         AuthResponse, CalendarEvent, CalendarEventsResponse, CalendarRangeQuery,
         CalendarTodayResponse, CheckinPayload, CheckinResponse, CreateHabitPayload,
-        ForgotPasswordPayload, GoogleAuthPayload, Habit, HabitLog, LoginPayload, RegisterPayload,
-        ResetPasswordPayload, ScheduleItem, UnifiedCalendarEvent, UpdateProfilePayload, User,
-        UserRow,
+        ForgotPasswordPayload, GoogleAuthPayload, Habit, HabitLog, LoginPayload, PushTokenPayload,
+        RegisterPayload, ResetPasswordPayload, ScheduleItem, UnifiedCalendarEvent,
+        UpdateProfilePayload, User, UserRow,
     },
 };
 
@@ -679,6 +679,38 @@ pub async fn update_profile(
     .map_err(internal_error)?;
 
     Ok(Json(user))
+}
+
+pub async fn save_push_token(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Json(payload): Json<PushTokenPayload>,
+) -> Result<Json<Value>, ApiError> {
+    let clean_token = match payload.token {
+        Some(raw) => {
+            let trimmed = raw.trim().to_string();
+            if trimmed.is_empty() {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "error": "Push token tidak boleh kosong" })),
+                ));
+            }
+            Some(trimmed)
+        }
+        None => None,
+    };
+
+    sqlx::query("UPDATE users SET expo_push_token = $1 WHERE id = $2")
+        .bind(&clean_token)
+        .bind(auth.user_id)
+        .execute(&state.db)
+        .await
+        .map_err(internal_error)?;
+
+    Ok(Json(json!({
+        "ok": true,
+        "expo_push_token": clean_token
+    })))
 }
 
 pub async fn connect_google_calendar(
