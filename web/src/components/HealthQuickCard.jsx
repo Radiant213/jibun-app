@@ -1,8 +1,16 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Dumbbell, Footprints, HeartPulse, Moon, Smartphone, Tv } from "lucide-react";
+import { Dumbbell, Flame, Footprints, HeartPulse, Moon, Smartphone, Tv } from "lucide-react";
 import { fetchHealthSummary } from "../lib/api";
 import { formatDurationMinutes } from "../lib/utils";
+
+function formatSleepHours(hours) {
+  const mins = Math.max(0, Math.round((Number(hours) || 0) * 60));
+  if (mins === 0) return "—";
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return h > 0 ? `${h} j ${m} mnt` : `${m} mnt`;
+}
 
 export default function HealthQuickCard() {
   const [today, setToday] = useState(null);
@@ -16,12 +24,15 @@ export default function HealthQuickCard() {
   }, []);
 
   const youtubeMinutes = Number(today?.youtube_minutes) || 0;
+  const displayHr = today?.hr_last || today?.heart_rate_avg || today?.hr_resting;
   const hasData =
     today &&
     (today.sleep_hours > 0 ||
       today.steps > 0 ||
       today.workout_minutes > 0 ||
-      Boolean(today.heart_rate_avg));
+      Boolean(displayHr) ||
+      today.spo2_avg != null ||
+      today.calories_kcal != null);
 
   return (
     <section className="card space-y-3 md:col-span-6">
@@ -32,7 +43,7 @@ export default function HealthQuickCard() {
           </span>
           <div>
             <h2 className="text-lg font-semibold leading-tight">Ringkasan Kesehatan Hari Ini</h2>
-            <p className="text-xs text-muted">Data otomatis dari check-in &amp; Jibun Mobile</p>
+            <p className="text-xs text-muted">Data sensor otomatis dari Jibun Mobile</p>
           </div>
         </div>
         <Link to="/health" className="text-xs font-medium text-muted underline underline-offset-4 hover:text-ink">
@@ -53,28 +64,44 @@ export default function HealthQuickCard() {
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <div className="rounded-2xl bg-paper/75 p-3">
                 <p className="flex items-center gap-1.5 text-xs text-muted">
-                  <Moon size={13} className="text-sky" /> Tidur
+                  <Moon size={13} className="text-violet-500" /> Tidur
                 </p>
-                <p className="mt-1 font-display text-xl font-bold">{today.sleep_hours} jam</p>
+                <p className="mt-1 font-display text-xl font-bold">
+                  {formatSleepHours(today.sleep_hours)}
+                </p>
               </div>
               <div className="rounded-2xl bg-paper/75 p-3">
                 <p className="flex items-center gap-1.5 text-xs text-muted">
                   <Footprints size={13} className="text-leaf" /> Langkah
                 </p>
-                <p className="mt-1 font-display text-xl font-bold">{today.steps.toLocaleString("id-ID")}</p>
+                <p className="mt-1 font-display text-xl font-bold">
+                  {(Number(today.steps) || 0).toLocaleString("id-ID")}
+                </p>
               </div>
               <div className="rounded-2xl bg-paper/75 p-3">
                 <p className="flex items-center gap-1.5 text-xs text-muted">
-                  <Dumbbell size={13} className="text-amber-500" /> Workout
+                  {today.calories_kcal ? (
+                    <>
+                      <Flame size={13} className="text-amber-500" /> Kalori
+                    </>
+                  ) : (
+                    <>
+                      <Dumbbell size={13} className="text-amber-500" /> Workout
+                    </>
+                  )}
                 </p>
-                <p className="mt-1 font-display text-xl font-bold">{today.workout_minutes} mnt</p>
+                <p className="mt-1 font-display text-xl font-bold">
+                  {today.calories_kcal
+                    ? `${today.calories_kcal.toLocaleString("id-ID")} kcal`
+                    : `${today.workout_minutes || 0} mnt`}
+                </p>
               </div>
               <div className="rounded-2xl bg-paper/75 p-3">
                 <p className="flex items-center gap-1.5 text-xs text-muted">
                   <HeartPulse size={13} className="text-danger" /> Heart Rate
                 </p>
                 <p className="mt-1 font-display text-xl font-bold">
-                  {today.heart_rate_avg ? `${today.heart_rate_avg} bpm` : "—"}
+                  {displayHr ? `${displayHr} bpm` : "—"}
                 </p>
               </div>
             </div>

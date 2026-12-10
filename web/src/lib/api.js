@@ -261,8 +261,9 @@ export function logFocusUrge({ trigger_tag, action_taken, survived = true }) {
 }
 
 // --- Health & Workouts ---
-export function fetchHealthSummary() {
-  return request("/api/health/summary");
+export function fetchHealthSummary(date = null) {
+  const qs = date ? `?date=${encodeURIComponent(date)}` : "";
+  return request(`/api/health/summary${qs}`);
 }
 
 export function upsertHealthCheckin(payload) {

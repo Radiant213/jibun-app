@@ -299,7 +299,7 @@ pub struct CreateUrgePayload {
 
 // --- HEALTH ---
 
-#[derive(Debug, Serialize, sqlx::FromRow)]
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 pub struct DailyCheckin {
     pub id: Uuid,
     pub user_id: Uuid,
@@ -311,6 +311,25 @@ pub struct DailyCheckin {
     pub energy_score: i32,
     pub youtube_minutes: i32,
     pub heart_rate_avg: Option<i32>,
+    pub sleep_bedtime: Option<String>,
+    pub sleep_waketime: Option<String>,
+    pub sleep_deep_min: Option<i32>,
+    pub sleep_light_min: Option<i32>,
+    pub sleep_rem_min: Option<i32>,
+    pub sleep_awake_min: Option<i32>,
+    pub sleep_stages: Option<Value>,
+    pub hr_min: Option<i32>,
+    pub hr_max: Option<i32>,
+    pub hr_resting: Option<i32>,
+    pub hr_last: Option<i32>,
+    pub hr_last_time: Option<String>,
+    pub hr_samples: Option<Value>,
+    pub calories_kcal: Option<i32>,
+    pub distance_km: Option<f64>,
+    pub spo2_avg: Option<f64>,
+    pub spo2_min: Option<f64>,
+    pub weight_kg: Option<f64>,
+    pub body_temp_c: Option<f64>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -324,11 +343,36 @@ pub struct UpsertHealthPayload {
     pub energy_score: Option<i32>,
     pub youtube_minutes: Option<i32>,
     pub heart_rate_avg: Option<i32>,
+    pub sleep_bedtime: Option<String>,
+    pub sleep_waketime: Option<String>,
+    pub sleep_deep_min: Option<i32>,
+    pub sleep_light_min: Option<i32>,
+    pub sleep_rem_min: Option<i32>,
+    pub sleep_awake_min: Option<i32>,
+    pub sleep_stages: Option<Value>,
+    pub hr_min: Option<i32>,
+    pub hr_max: Option<i32>,
+    pub hr_resting: Option<i32>,
+    pub hr_last: Option<i32>,
+    pub hr_last_time: Option<String>,
+    pub hr_samples: Option<Value>,
+    pub calories_kcal: Option<i32>,
+    pub distance_km: Option<f64>,
+    pub spo2_avg: Option<f64>,
+    pub spo2_min: Option<f64>,
+    pub weight_kg: Option<f64>,
+    pub body_temp_c: Option<f64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct HealthSummaryQuery {
+    pub date: Option<NaiveDate>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct HealthSummaryResponse {
     pub today: Option<DailyCheckin>,
+    pub selected_date: NaiveDate,
     pub history: Vec<DailyCheckin>,
 }
 

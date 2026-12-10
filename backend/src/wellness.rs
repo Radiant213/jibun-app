@@ -1,5 +1,5 @@
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     Json,
 };
@@ -16,7 +16,7 @@ use crate::{
     models::{
         CreateFocusShieldPayload, CreateHomeResetPayload, CreateProtocolPayload,
         CreateUrgePayload, DailyCheckin, FocusShieldListResponse, FocusShieldTracker,
-        HealthSummaryResponse, HomeResetItem, ProtocolItem, ProtocolsResponse,
+        HealthSummaryQuery, HealthSummaryResponse, HomeResetItem, ProtocolItem, ProtocolsResponse,
         ResetFocusShieldPayload, ToggleStatusResponse, UpsertHealthPayload, UrgeLog,
     },
 };
@@ -587,48 +587,63 @@ pub async fn log_focus_urge(
 
 // --- HEALTH & DAILY CHECK-IN ---
 
+fn clean_short_str(input: Option<String>, max_len: usize) -> Option<String> {
+    input
+        .map(|s| s.trim().chars().take(max_len).collect::<String>())
+        .filter(|s| !s.is_empty())
+}
+
+const DAILY_CHECKIN_SELECT: &str = r#"
+    id, user_id, checkin_date, sleep_hours, steps, workout_minutes,
+    mood_score, energy_score, youtube_minutes, heart_rate_avg,
+    sleep_bedtime, sleep_waketime, sleep_deep_min, sleep_light_min,
+    sleep_rem_min, sleep_awake_min, sleep_stages,
+    hr_min, hr_max, hr_resting, hr_last, hr_last_time, hr_samples,
+    calories_kcal, distance_km, spo2_avg, spo2_min, weight_kg, body_temp_c,
+    created_at
+"#;
+
 pub async fn get_health_summary(
     auth: AuthUser,
     State(state): State<AppState>,
+    Query(query): Query<HealthSummaryQuery>,
 ) -> Result<Json<HealthSummaryResponse>, ApiError> {
     let today = gamification::today_wib();
     let since = today - Duration::days(6);
+    let selected_date = query.date.unwrap_or(today);
 
-    let history = sqlx::query_as::<_, DailyCheckin>(
-        r#"
-        SELECT
-            id, user_id, checkin_date, sleep_hours, steps, workout_minutes,
-            mood_score, energy_score, youtube_minutes, heart_rate_avg, created_at
-        FROM daily_checkins
-        WHERE user_id = $1 AND checkin_date >= $2
-        ORDER BY checkin_date DESC
-        "#,
-    )
-    .bind(auth.user_id)
-    .bind(since)
-    .fetch_all(&state.db)
-    .await
-    .map_err(internal_error)?;
+    let history_sql = format!(
+        "SELECT {} FROM daily_checkins WHERE user_id = $1 AND checkin_date >= $2 ORDER BY checkin_date DESC",
+        DAILY_CHECKIN_SELECT
+    );
+    let history = sqlx::query_as::<_, DailyCheckin>(&history_sql)
+        .bind(auth.user_id)
+        .bind(since)
+        .fetch_all(&state.db)
+        .await
+        .map_err(internal_error)?;
 
-    let today_row = history
+    let mut selected_row = history
         .iter()
-        .find(|row| row.checkin_date == today)
-        .map(|row| DailyCheckin {
-            id: row.id,
-            user_id: row.user_id,
-            checkin_date: row.checkin_date,
-            sleep_hours: row.sleep_hours,
-            steps: row.steps,
-            workout_minutes: row.workout_minutes,
-            mood_score: row.mood_score,
-            energy_score: row.energy_score,
-            youtube_minutes: row.youtube_minutes,
-            heart_rate_avg: row.heart_rate_avg,
-            created_at: row.created_at,
-        });
+        .find(|row| row.checkin_date == selected_date)
+        .cloned();
+
+    if selected_row.is_none() && query.date.is_some() {
+        let single_sql = format!(
+            "SELECT {} FROM daily_checkins WHERE user_id = $1 AND checkin_date = $2",
+            DAILY_CHECKIN_SELECT
+        );
+        selected_row = sqlx::query_as::<_, DailyCheckin>(&single_sql)
+            .bind(auth.user_id)
+            .bind(selected_date)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(internal_error)?;
+    }
 
     Ok(Json(HealthSummaryResponse {
-        today: today_row,
+        today: selected_row,
+        selected_date,
         history,
     }))
 }
@@ -647,12 +662,38 @@ pub async fn upsert_health_checkin(
     let youtube_minutes = payload.youtube_minutes.map(|v| v.max(0));
     let heart_rate_avg = payload.heart_rate_avg.filter(|&hr| hr > 0);
 
-    // COALESCE mempertahankan nilai kolom sebelumnya jika field tertentu tidak ikut dikirim (partial upsert).
-    let row = sqlx::query_as::<_, DailyCheckin>(
+    let sleep_bedtime = clean_short_str(payload.sleep_bedtime, 16);
+    let sleep_waketime = clean_short_str(payload.sleep_waketime, 16);
+    let sleep_deep_min = payload.sleep_deep_min.map(|v| v.max(0));
+    let sleep_light_min = payload.sleep_light_min.map(|v| v.max(0));
+    let sleep_rem_min = payload.sleep_rem_min.map(|v| v.max(0));
+    let sleep_awake_min = payload.sleep_awake_min.map(|v| v.max(0));
+    let sleep_stages = payload.sleep_stages.filter(|v| v.is_array());
+
+    let hr_min = payload.hr_min.filter(|&v| v > 0);
+    let hr_max = payload.hr_max.filter(|&v| v > 0);
+    let hr_resting = payload.hr_resting.filter(|&v| v > 0);
+    let hr_last = payload.hr_last.filter(|&v| v > 0);
+    let hr_last_time = clean_short_str(payload.hr_last_time, 16);
+    let hr_samples = payload.hr_samples.filter(|v| v.is_array());
+
+    let calories_kcal = payload.calories_kcal.map(|v| v.max(0));
+    let distance_km = payload.distance_km.map(|v| v.max(0.0));
+    let spo2_avg = payload.spo2_avg.map(|v| v.clamp(0.0, 100.0)).filter(|&v| v > 0.0);
+    let spo2_min = payload.spo2_min.map(|v| v.clamp(0.0, 100.0)).filter(|&v| v > 0.0);
+    let weight_kg = payload.weight_kg.filter(|&v| v > 0.0 && v < 500.0);
+    let body_temp_c = payload.body_temp_c.filter(|&v| (30.0..=45.0).contains(&v));
+
+    // Partial upsert: COALESCE mempertahankan data sensor sebelumnya saat hanya sebagian field dikirim.
+    let upsert_sql = format!(
         r#"
         INSERT INTO daily_checkins (
             user_id, checkin_date, sleep_hours, steps, workout_minutes,
-            mood_score, energy_score, youtube_minutes, heart_rate_avg
+            mood_score, energy_score, youtube_minutes, heart_rate_avg,
+            sleep_bedtime, sleep_waketime, sleep_deep_min, sleep_light_min,
+            sleep_rem_min, sleep_awake_min, sleep_stages,
+            hr_min, hr_max, hr_resting, hr_last, hr_last_time, hr_samples,
+            calories_kcal, distance_km, spo2_avg, spo2_min, weight_kg, body_temp_c
         )
         VALUES (
             $1, $2,
@@ -662,7 +703,11 @@ pub async fn upsert_health_checkin(
             COALESCE($6::integer, 3),
             COALESCE($7::integer, 3),
             COALESCE($8::integer, 0),
-            $9::integer
+            $9::integer,
+            $10, $11, $12, $13,
+            $14, $15, $16::jsonb,
+            $17, $18, $19, $20, $21, $22::jsonb,
+            $23, $24, $25, $26, $27, $28
         )
         ON CONFLICT (user_id, checkin_date) DO UPDATE SET
             sleep_hours = COALESCE($3::real, daily_checkins.sleep_hours),
@@ -671,24 +716,62 @@ pub async fn upsert_health_checkin(
             mood_score = COALESCE($6::integer, daily_checkins.mood_score),
             energy_score = COALESCE($7::integer, daily_checkins.energy_score),
             youtube_minutes = COALESCE($8::integer, daily_checkins.youtube_minutes),
-            heart_rate_avg = COALESCE($9::integer, daily_checkins.heart_rate_avg)
-        RETURNING
-            id, user_id, checkin_date, sleep_hours, steps, workout_minutes,
-            mood_score, energy_score, youtube_minutes, heart_rate_avg, created_at
-        "#,
-    )
-    .bind(auth.user_id)
-    .bind(checkin_date)
-    .bind(sleep_hours)
-    .bind(steps)
-    .bind(workout_minutes)
-    .bind(mood_score)
-    .bind(energy_score)
-    .bind(youtube_minutes)
-    .bind(heart_rate_avg)
-    .fetch_one(&state.db)
-    .await
-    .map_err(internal_error)?;
+            heart_rate_avg = COALESCE(EXCLUDED.heart_rate_avg, daily_checkins.heart_rate_avg),
+            sleep_bedtime = COALESCE(EXCLUDED.sleep_bedtime, daily_checkins.sleep_bedtime),
+            sleep_waketime = COALESCE(EXCLUDED.sleep_waketime, daily_checkins.sleep_waketime),
+            sleep_deep_min = COALESCE(EXCLUDED.sleep_deep_min, daily_checkins.sleep_deep_min),
+            sleep_light_min = COALESCE(EXCLUDED.sleep_light_min, daily_checkins.sleep_light_min),
+            sleep_rem_min = COALESCE(EXCLUDED.sleep_rem_min, daily_checkins.sleep_rem_min),
+            sleep_awake_min = COALESCE(EXCLUDED.sleep_awake_min, daily_checkins.sleep_awake_min),
+            sleep_stages = COALESCE(EXCLUDED.sleep_stages, daily_checkins.sleep_stages),
+            hr_min = COALESCE(EXCLUDED.hr_min, daily_checkins.hr_min),
+            hr_max = COALESCE(EXCLUDED.hr_max, daily_checkins.hr_max),
+            hr_resting = COALESCE(EXCLUDED.hr_resting, daily_checkins.hr_resting),
+            hr_last = COALESCE(EXCLUDED.hr_last, daily_checkins.hr_last),
+            hr_last_time = COALESCE(EXCLUDED.hr_last_time, daily_checkins.hr_last_time),
+            hr_samples = COALESCE(EXCLUDED.hr_samples, daily_checkins.hr_samples),
+            calories_kcal = COALESCE(EXCLUDED.calories_kcal, daily_checkins.calories_kcal),
+            distance_km = COALESCE(EXCLUDED.distance_km, daily_checkins.distance_km),
+            spo2_avg = COALESCE(EXCLUDED.spo2_avg, daily_checkins.spo2_avg),
+            spo2_min = COALESCE(EXCLUDED.spo2_min, daily_checkins.spo2_min),
+            weight_kg = COALESCE(EXCLUDED.weight_kg, daily_checkins.weight_kg),
+            body_temp_c = COALESCE(EXCLUDED.body_temp_c, daily_checkins.body_temp_c)
+        RETURNING {DAILY_CHECKIN_SELECT}
+        "#
+    );
+
+    let row = sqlx::query_as::<_, DailyCheckin>(&upsert_sql)
+        .bind(auth.user_id)
+        .bind(checkin_date)
+        .bind(sleep_hours)
+        .bind(steps)
+        .bind(workout_minutes)
+        .bind(mood_score)
+        .bind(energy_score)
+        .bind(youtube_minutes)
+        .bind(heart_rate_avg)
+        .bind(sleep_bedtime)
+        .bind(sleep_waketime)
+        .bind(sleep_deep_min)
+        .bind(sleep_light_min)
+        .bind(sleep_rem_min)
+        .bind(sleep_awake_min)
+        .bind(sleep_stages)
+        .bind(hr_min)
+        .bind(hr_max)
+        .bind(hr_resting)
+        .bind(hr_last)
+        .bind(hr_last_time)
+        .bind(hr_samples)
+        .bind(calories_kcal)
+        .bind(distance_km)
+        .bind(spo2_avg)
+        .bind(spo2_min)
+        .bind(weight_kg)
+        .bind(body_temp_c)
+        .fetch_one(&state.db)
+        .await
+        .map_err(internal_error)?;
 
     Ok(Json(row))
 }
