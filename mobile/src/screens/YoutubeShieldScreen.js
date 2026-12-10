@@ -23,6 +23,7 @@ import ScreenHeader from "../components/ScreenHeader";
 import SurfaceCard from "../components/SurfaceCard";
 import { syncAllTelemetry } from "../lib/healthSync";
 import {
+  activateBankMode,
   activateEmergencyUnlock,
   activateStrictLock,
   computeStrictLockPresetMinutes,
@@ -36,6 +37,7 @@ import {
   syncYoutubeUsageAndAlerts,
   updateShieldSettings,
 } from "../lib/jibunShield";
+import { scheduleBankModeReminder } from "../lib/notifications";
 import { useTheme } from "../lib/ThemeContext";
 import { FONTS, RADII, SUNSET_GRADIENT } from "../theme";
 import { BrutalAlarmPanel } from "./BrutalAlarmScreen";
@@ -137,6 +139,7 @@ export default function YoutubeShieldScreen({ navigation, route }) {
         setTodayMinutes(status.todayYoutubeMinutes);
         setAccessibilityEnabled(status.accessibilityEnabled);
         setUsageAccessGranted(status.usageAccessGranted);
+        setSettings((prev) => ({ ...prev, ...status.settings }));
       }
     }, 15_000);
     return () => clearInterval(timer);
@@ -156,12 +159,14 @@ export default function YoutubeShieldScreen({ navigation, route }) {
       settings.emergencyUnlockUntil && settings.emergencyUnlockUntil > Date.now();
     const strictPending =
       settings.strictLockUntil && settings.strictLockUntil > Date.now();
-    if (!emergencyPending && !strictPending) {
+    const bankPending =
+      settings.bankModeUntil && settings.bankModeUntil > Date.now();
+    if (!emergencyPending && !strictPending && !bankPending) {
       return undefined;
     }
     const timer = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [settings.emergencyUnlockUntil, settings.strictLockUntil]);
+  }, [settings.emergencyUnlockUntil, settings.strictLockUntil, settings.bankModeUntil]);
 
   useEffect(() => {
     if (!frictionAction) return undefined;
@@ -179,6 +184,27 @@ export default function YoutubeShieldScreen({ navigation, route }) {
     Math.ceil(((settings.strictLockUntil || 0) - nowMs) / 1000)
   );
   const strictActive = strictRemainingSec > 0;
+  const bankRemainingSec = Math.max(
+    0,
+    Math.ceil(((settings.bankModeUntil || 0) - nowMs) / 1000)
+  );
+  const bankModeActive = bankRemainingSec > 0;
+
+  async function handleActivateBankMode() {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    setSaving(true);
+    try {
+      const until = await activateBankMode(3);
+      setSettings((prev) => ({ ...prev, bankModeUntil: until }));
+      setNowMs(Date.now());
+      await scheduleBankModeReminder(3);
+      await openAccessibilitySettings();
+    } catch (err) {
+      Alert.alert("Gagal", err.message || "Tidak dapat mengaktifkan Mode M-Banking.");
+    } finally {
+      setSaving(false);
+    }
+  }
 
   async function applyToggleChange(key, nextValue) {
     Haptics.selectionAsync().catch(() => {});
@@ -478,6 +504,52 @@ export default function YoutubeShieldScreen({ navigation, route }) {
               onPress={openUsageAccessSettings}
               colors={colors}
             />
+            <View style={[styles.divider, { backgroundColor: colors.border }]} />
+            <View style={styles.bankModeBox}>
+              <View style={{ flex: 1, gap: 3 }}>
+                <View style={styles.permHeader}>
+                  <Text style={[styles.rowTitle, { color: colors.text }]}>
+                    Mode M-Banking (SeaBank)
+                  </Text>
+                  {bankModeActive && (
+                    <View style={[styles.badge, { backgroundColor: `${colors.sky}22` }]}>
+                      <Text style={[styles.badgeText, { color: colors.sky }]}>
+                        {formatRemainingCountdown(bankRemainingSec)}
+                      </Text>
+                    </View>
+                  )}
+                </View>
+                <Text style={[styles.subText, { color: colors.textMuted }]}>
+                  Izinkan sementara 3 menit untuk membuka Pengaturan Aksesibilitas tanpa ditendang Strict Lock.
+                </Text>
+              </View>
+              <Pressable
+                onPress={handleActivateBankMode}
+                disabled={saving}
+                style={({ pressed }) => [
+                  styles.bankBtn,
+                  {
+                    backgroundColor: bankModeActive ? `${colors.sky}22` : `${colors.amber}22`,
+                    borderColor: bankModeActive ? colors.sky : colors.amber,
+                    opacity: pressed || saving ? 0.8 : 1,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name="card-outline"
+                  size={15}
+                  color={bankModeActive ? colors.sky : colors.amber}
+                />
+                <Text
+                  style={[
+                    styles.bankBtnText,
+                    { color: bankModeActive ? colors.sky : colors.amber },
+                  ]}
+                >
+                  Mode M-Banking (3 Mnt)
+                </Text>
+              </Pressable>
+            </View>
           </SurfaceCard>
 
           <SurfaceCard>
@@ -504,6 +576,17 @@ export default function YoutubeShieldScreen({ navigation, route }) {
             <Text style={[styles.quotaCount, { color: colors.text }]}>
               {todayMinutes} / {activeQuota} menit
             </Text>
+
+            <View style={[styles.diagBox, { backgroundColor: colors.bg, borderColor: colors.border }]}>
+              <Ionicons name="pulse-outline" size={15} color={colors.textMuted} />
+              <Text style={[styles.diagText, { color: colors.textMuted }]}>
+                {settings.lastBlockReason && settings.lastBlockTime > 0
+                  ? `Blokir terakhir: ${settings.lastBlockReason} (${new Date(
+                      settings.lastBlockTime
+                    ).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })})`
+                  : "Belum ada aktivitas blokir tercatat."}
+              </Text>
+            </View>
           </SurfaceCard>
 
           {/* Kartu Mode Kunci Ketat (Strict Lock) */}
@@ -954,54 +1037,240 @@ const styles = StyleSheet.create({
   safe: { flex: 1 },
   segmentWrap: { paddingHorizontal: 16, paddingTop: 12 },
   segmentBar: { flexDirection: "row", borderRadius: RADII.md, borderWidth: 1, padding: 4, gap: 4 },
-  segmentBtn: { flex: 1, paddingVertical: 9, borderRadius: RADII.sm, alignItems: "center" },
-  segmentLabel: { fontFamily: FONTS.bold, fontSize: 12 },
+  segmentBtn: {
+    flex: 1,
+    minHeight: 38,
+    paddingVertical: 8,
+    borderRadius: RADII.sm,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  segmentLabel: {
+    fontFamily: FONTS.bold,
+    fontSize: 12,
+    lineHeight: 16,
+    includeFontPadding: false,
+    textAlignVertical: "center",
+  },
   centerBox: { flex: 1, alignItems: "center", justifyContent: "center" },
   content: { padding: 16, paddingBottom: 32, gap: 14 },
   noticeBox: { flexDirection: "row", alignItems: "center", gap: 10, borderWidth: 1, borderRadius: RADII.md, padding: 12 },
-  noticeText: { flex: 1, fontFamily: FONTS.semibold, fontSize: 12, lineHeight: 17 },
-  sectionTitle: { fontFamily: FONTS.bold, fontSize: 16 },
+  noticeText: { flex: 1, fontFamily: FONTS.semibold, fontSize: 12, lineHeight: 17, includeFontPadding: false },
+  sectionTitle: { fontFamily: FONTS.bold, fontSize: 16, includeFontPadding: false },
   divider: { height: 1 },
   permRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
-  permHeader: { flexDirection: "row", alignItems: "center", gap: 8 },
-  rowTitle: { fontFamily: FONTS.bold, fontSize: 14 },
-  subText: { fontFamily: FONTS.regular, fontSize: 12, lineHeight: 17 },
-  badge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: RADII.pill },
-  badgeText: { fontFamily: FONTS.bold, fontSize: 11 },
-  smallActionBtn: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: RADII.sm },
-  smallActionText: { fontFamily: FONTS.bold, fontSize: 12 },
+  permHeader: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 },
+  rowTitle: { fontFamily: FONTS.bold, fontSize: 14, includeFontPadding: false },
+  subText: { fontFamily: FONTS.regular, fontSize: 12, lineHeight: 17, includeFontPadding: false },
+  badge: {
+    minHeight: 22,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: RADII.pill,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  badgeText: {
+    fontFamily: FONTS.bold,
+    fontSize: 11,
+    lineHeight: 14,
+    includeFontPadding: false,
+    textAlignVertical: "center",
+  },
+  smallActionBtn: {
+    minHeight: 34,
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: RADII.sm,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  smallActionText: {
+    fontFamily: FONTS.bold,
+    fontSize: 12,
+    lineHeight: 16,
+    includeFontPadding: false,
+    textAlignVertical: "center",
+  },
+  bankModeBox: { gap: 10 },
+  bankBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    minHeight: 42,
+    borderWidth: 1,
+    borderRadius: RADII.md,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  bankBtnText: {
+    fontFamily: FONTS.bold,
+    fontSize: 13,
+    lineHeight: 17,
+    includeFontPadding: false,
+    textAlignVertical: "center",
+  },
+  diagBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: RADII.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  diagText: {
+    flex: 1,
+    fontFamily: FONTS.medium,
+    fontSize: 11,
+    lineHeight: 15,
+    includeFontPadding: false,
+  },
   rowBetween: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
-  pctText: { fontFamily: FONTS.extrabold, fontSize: 16 },
+  pctText: { fontFamily: FONTS.extrabold, fontSize: 16, includeFontPadding: false },
   track: { height: 10, borderRadius: RADII.pill, overflow: "hidden" },
   fill: { height: "100%", borderRadius: RADII.pill },
-  quotaCount: { fontFamily: FONTS.bold, fontSize: 13 },
+  quotaCount: { fontFamily: FONTS.bold, fontSize: 13, includeFontPadding: false },
   switchRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
   switchTextWrap: { flex: 1, gap: 2 },
   twoCols: { flexDirection: "row", gap: 10 },
   inputCol: { flex: 1, gap: 4 },
-  inputLabel: { fontFamily: FONTS.semibold, fontSize: 12 },
-  input: { borderWidth: 1, borderRadius: RADII.sm, paddingHorizontal: 12, paddingVertical: 9, fontFamily: FONTS.semibold, fontSize: 14 },
-  secondaryBtn: { borderWidth: 1, borderRadius: RADII.md, paddingVertical: 11, alignItems: "center" },
-  secondaryBtnText: { fontFamily: FONTS.bold, fontSize: 13 },
-  emergencyActiveBox: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, borderWidth: 1, borderRadius: RADII.md, paddingVertical: 12 },
-  emergencyActiveText: { fontFamily: FONTS.bold, fontSize: 14 },
-  emergencyBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, borderWidth: 1, borderRadius: RADII.md, paddingVertical: 12 },
-  emergencyBtnText: { fontFamily: FONTS.bold, fontSize: 14 },
+  inputLabel: { fontFamily: FONTS.semibold, fontSize: 12, includeFontPadding: false },
+  input: {
+    borderWidth: 1,
+    borderRadius: RADII.sm,
+    minHeight: 42,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontFamily: FONTS.semibold,
+    fontSize: 14,
+    includeFontPadding: false,
+  },
+  secondaryBtn: {
+    borderWidth: 1,
+    borderRadius: RADII.md,
+    minHeight: 42,
+    paddingVertical: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  secondaryBtnText: {
+    fontFamily: FONTS.bold,
+    fontSize: 13,
+    lineHeight: 17,
+    includeFontPadding: false,
+    textAlignVertical: "center",
+  },
+  emergencyActiveBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: RADII.md,
+    minHeight: 44,
+    paddingVertical: 11,
+  },
+  emergencyActiveText: {
+    fontFamily: FONTS.bold,
+    fontSize: 14,
+    lineHeight: 18,
+    includeFontPadding: false,
+    textAlignVertical: "center",
+  },
+  emergencyBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: RADII.md,
+    minHeight: 44,
+    paddingVertical: 11,
+  },
+  emergencyBtnText: {
+    fontFamily: FONTS.bold,
+    fontSize: 14,
+    lineHeight: 18,
+    includeFontPadding: false,
+    textAlignVertical: "center",
+  },
   modalBackdrop: { flex: 1, backgroundColor: "rgba(10,9,11,0.65)", justifyContent: "center", padding: 20 },
-  modalTitle: { fontFamily: FONTS.extrabold, fontSize: 18, textAlign: "center" },
-  modalDesc: { fontFamily: FONTS.regular, fontSize: 13, textAlign: "center", lineHeight: 19 },
-  countdownPill: { borderWidth: 1.5, borderRadius: RADII.pill, paddingHorizontal: 22, paddingVertical: 10, marginVertical: 4 },
-  countdownNumber: { fontFamily: FONTS.extrabold, fontSize: 20 },
-  cancelText: { fontFamily: FONTS.semibold, fontSize: 13 },
-  lockIconBox: { width: 34, height: 34, borderRadius: 11, alignItems: "center", justifyContent: "center" },
-  strictBadgePill: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: RADII.pill },
-  strictBadgeText: { fontFamily: FONTS.extrabold, fontSize: 10, color: "#FFFFFF", letterSpacing: 0.6 },
+  modalTitle: { fontFamily: FONTS.extrabold, fontSize: 18, textAlign: "center", includeFontPadding: false },
+  modalDesc: { fontFamily: FONTS.regular, fontSize: 13, textAlign: "center", lineHeight: 19, includeFontPadding: false },
+  countdownPill: {
+    borderWidth: 1.5,
+    borderRadius: RADII.pill,
+    minWidth: 156,
+    minHeight: 50,
+    paddingHorizontal: 24,
+    paddingVertical: 10,
+    marginVertical: 4,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  countdownNumber: {
+    fontFamily: FONTS.extrabold,
+    fontSize: 20,
+    lineHeight: 26,
+    textAlign: "center",
+    textAlignVertical: "center",
+    includeFontPadding: false,
+  },
+  cancelText: { fontFamily: FONTS.semibold, fontSize: 13, includeFontPadding: false },
+  lockIconBox: { width: 36, height: 36, borderRadius: 12, alignItems: "center", justifyContent: "center" },
+  strictBadgePill: {
+    minHeight: 24,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: RADII.pill,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  strictBadgeText: {
+    fontFamily: FONTS.extrabold,
+    fontSize: 10,
+    lineHeight: 13,
+    color: "#FFFFFF",
+    letterSpacing: 0.6,
+    includeFontPadding: false,
+    textAlignVertical: "center",
+  },
   strictActiveBox: { borderWidth: 1, borderRadius: RADII.md, padding: 12, gap: 4 },
-  strictTimerText: { fontFamily: FONTS.extrabold, fontSize: 16 },
+  strictTimerText: { fontFamily: FONTS.extrabold, fontSize: 16, includeFontPadding: false },
   presetGrid: { gap: 8 },
-  strictPresetBtn: { flexDirection: "row", alignItems: "center", gap: 8, borderWidth: 1, borderRadius: RADII.md, paddingHorizontal: 13, paddingVertical: 11 },
-  strictPresetText: { fontFamily: FONTS.bold, fontSize: 13 },
+  strictPresetBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: RADII.md,
+    minHeight: 42,
+    paddingHorizontal: 13,
+    paddingVertical: 10,
+  },
+  strictPresetText: {
+    fontFamily: FONTS.bold,
+    fontSize: 13,
+    lineHeight: 17,
+    includeFontPadding: false,
+    textAlignVertical: "center",
+  },
   lockTitleRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  frictionTimerBox: { borderWidth: 1, borderRadius: RADII.md, paddingVertical: 10, alignItems: "center" },
-  frictionTimerNum: { fontFamily: FONTS.extrabold, fontSize: 15 },
+  frictionTimerBox: {
+    borderWidth: 1,
+    borderRadius: RADII.md,
+    minHeight: 44,
+    paddingVertical: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  frictionTimerNum: {
+    fontFamily: FONTS.extrabold,
+    fontSize: 15,
+    lineHeight: 20,
+    includeFontPadding: false,
+    textAlignVertical: "center",
+  },
 });

@@ -3,6 +3,19 @@ import * as SecureStore from "expo-secure-store";
 const rawApiUrl = (process.env.EXPO_PUBLIC_API_URL || "https://jibun.radiantcode.web.id").trim();
 export const API_URL = rawApiUrl.replace(/\/+$/, "").replace(/\/api$/, "");
 
+export function resolveAvatarUrl(avatarUrl) {
+  if (!avatarUrl || typeof avatarUrl !== "string") return "";
+  const clean = avatarUrl.trim();
+  if (!clean) return "";
+  if (/^https?:\/\//i.test(clean) || clean.startsWith("data:") || clean.startsWith("blob:")) {
+    return clean;
+  }
+  if (clean.startsWith("/")) {
+    return `${API_URL}${clean}`;
+  }
+  return clean;
+}
+
 const TOKEN_KEY = "jibun_jwt_token";
 
 let onUnauthorizedCallback = null;
@@ -109,6 +122,69 @@ export function updateProfile(payload) {
   return request("/api/auth/profile", {
     method: "PATCH",
     body: JSON.stringify(payload),
+  });
+}
+
+export async function uploadAvatar(asset) {
+  const token = await getToken();
+  const uri = asset?.uri;
+  if (!uri) {
+    throw new Error("File foto tidak ditemukan.");
+  }
+
+  const rawName = asset.fileName || uri.split("/").pop() || `avatar_${Date.now()}.jpg`;
+  const lower = rawName.toLowerCase();
+  const mimeType =
+    asset.mimeType ||
+    (lower.endsWith(".png")
+      ? "image/png"
+      : lower.endsWith(".webp")
+        ? "image/webp"
+        : "image/jpeg");
+
+  const form = new FormData();
+  form.append("avatar", {
+    uri,
+    name: rawName,
+    type: mimeType,
+  });
+
+  const res = await fetch(`${API_URL}/api/auth/avatar`, {
+    method: "POST",
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      Accept: "application/json",
+    },
+    body: form,
+  });
+
+  if (res.status === 401) {
+    await clearToken();
+    onUnauthorizedCallback?.();
+    throw new Error("Sesi berakhir, silakan masuk kembali.");
+  }
+
+  if (!res.ok) {
+    let message = `Upload gagal (${res.status})`;
+    try {
+      const data = await res.json();
+      if (data?.error) message = data.error;
+    } catch {
+      // Abaikan jika error bukan JSON
+    }
+    throw new Error(message);
+  }
+
+  return res.json();
+}
+
+export function changePassword({ current_password, new_password }) {
+  return request("/api/auth/change-password", {
+    method: "POST",
+    body: JSON.stringify({
+      ...(current_password ? { current_password } : {}),
+      new_password,
+    }),
   });
 }
 

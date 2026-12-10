@@ -19,6 +19,9 @@ export const DEFAULT_SHIELD_SETTINGS = {
   bedtimeEnd: "06:00",
   emergencyUnlockUntil: 0,
   strictLockUntil: 0,
+  bankModeUntil: 0,
+  lastBlockReason: "",
+  lastBlockTime: 0,
 };
 
 export const DEFAULT_QUOTA_SCHEDULE = {
@@ -156,6 +159,48 @@ export async function activateStrictLock(durationMinutes = 1440) {
     return Date.now() + safeMins * 60_000;
   }
   return NativeShield.activateStrictLock(safeMins);
+}
+
+export async function activateBankMode(minutes = 3) {
+  const safeMins = Math.max(1, Math.min(15, Math.round(Number(minutes) || 3)));
+  if (!NativeShield) {
+    return Date.now() + safeMins * 60_000;
+  }
+  return NativeShield.activateBankMode(safeMins);
+}
+
+export async function isNotificationListenerEnabled() {
+  if (!NativeShield) return false;
+  try {
+    return Boolean(await NativeShield.isNotificationListenerEnabled());
+  } catch {
+    return false;
+  }
+}
+
+export async function openNotificationListenerSettings() {
+  if (!NativeShield) return false;
+  return NativeShield.openNotificationListenerSettings();
+}
+
+export async function getPendingTransactions() {
+  if (!NativeShield) return [];
+  try {
+    const list = await NativeShield.getPendingTransactions();
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function removePendingTransaction(id) {
+  if (!NativeShield || !id) return true;
+  return NativeShield.removePendingTransaction(String(id));
+}
+
+export async function clearPendingTransactions() {
+  if (!NativeShield) return true;
+  return NativeShield.clearPendingTransactions();
 }
 
 export function computeStrictLockPresetMinutes(presetKey) {

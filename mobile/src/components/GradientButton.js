@@ -64,14 +64,16 @@ const styles = StyleSheet.create({
     elevation: 4,
   },
   gradient: {
-    paddingVertical: 14,
+    minHeight: 48,
+    paddingVertical: 12,
     paddingHorizontal: 18,
     alignItems: "center",
     justifyContent: "center",
     borderRadius: RADII.md,
   },
   gradientSmall: {
-    paddingVertical: 10,
+    minHeight: 38,
+    paddingVertical: 8,
     paddingHorizontal: 14,
     borderRadius: RADII.sm,
   },
@@ -85,8 +87,12 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.bold,
     color: "#FFFFFF",
     fontSize: 14,
+    lineHeight: 18,
+    includeFontPadding: false,
+    textAlignVertical: "center",
   },
   textSmall: {
     fontSize: 13,
+    lineHeight: 17,
   },
 });

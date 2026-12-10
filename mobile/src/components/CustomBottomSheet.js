@@ -129,15 +129,17 @@ const styles = StyleSheet.create({
   title: {
     fontFamily: FONTS.bold,
     fontSize: 18,
+    includeFontPadding: false,
   },
   subtitle: {
     fontFamily: FONTS.regular,
     fontSize: 12,
+    includeFontPadding: false,
   },
   closeBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     alignItems: "center",
     justifyContent: "center",
   },

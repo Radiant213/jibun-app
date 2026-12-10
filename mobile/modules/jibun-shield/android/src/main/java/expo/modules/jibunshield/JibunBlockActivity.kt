@@ -85,7 +85,9 @@ class JibunBlockActivity : Activity() {
       textSize = 11f
       setTypeface(null, Typeface.BOLD)
       letterSpacing = 0.08f
-      setPadding(dp(12), dp(5), dp(12), dp(5))
+      gravity = Gravity.CENTER
+      includeFontPadding = false
+      setPadding(dp(14), dp(6), dp(14), dp(6))
     }
     card.addView(badgeView)
 
@@ -127,6 +129,7 @@ class JibunBlockActivity : Activity() {
       setTextColor(Color.WHITE)
       textSize = 14f
       setTypeface(null, Typeface.BOLD)
+      includeFontPadding = false
       setPadding(dp(16), dp(12), dp(16), dp(12))
       layoutParams = LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.MATCH_PARENT,
@@ -148,6 +151,7 @@ class JibunBlockActivity : Activity() {
       setTextColor(Color.parseColor("#E6DFD8"))
       textSize = 14f
       setTypeface(null, Typeface.BOLD)
+      includeFontPadding = false
       setPadding(dp(16), dp(12), dp(16), dp(12))
       layoutParams = LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.MATCH_PARENT,

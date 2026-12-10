@@ -1,6 +1,7 @@
 package expo.modules.jibunshield
 
 import android.app.NotificationManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -19,12 +20,12 @@ class JibunShieldModule : Module() {
     Name("JibunShield")
 
     AsyncFunction("getSettings") {
-      ShieldStore.toMap(ShieldStore.loadConfig(context))
+      ShieldStore.toMap(context, ShieldStore.loadConfig(context))
     }
 
     AsyncFunction("updateSettings") { config: Map<String, Any?> ->
       val updated = ShieldStore.updateConfig(context, config)
-      ShieldStore.toMap(updated)
+      ShieldStore.toMap(context, updated)
     }
 
     AsyncFunction("getTodayYoutubeMinutes") {
@@ -57,6 +58,41 @@ class JibunShieldModule : Module() {
 
     AsyncFunction("activateStrictLock") { durationMinutes: Int ->
       ShieldStore.activateStrictLock(context, durationMinutes).toDouble()
+    }
+
+    AsyncFunction("activateBankMode") { minutes: Int ->
+      ShieldStore.activateBankMode(context, minutes).toDouble()
+    }
+
+    // --- Auto-Keuangan Notification Listener ---
+
+    AsyncFunction("isNotificationListenerEnabled") {
+      ShieldStore.isNotificationListenerEnabled(context)
+    }
+
+    AsyncFunction("openNotificationListenerSettings") {
+      val generalIntent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val component = ComponentName(context, JibunFinanceNotificationService::class.java)
+        val detailIntent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).apply {
+          putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, component.flattenToString())
+        }
+        openSettingsIntent(detailIntent, generalIntent)
+      } else {
+        openSettingsIntent(generalIntent)
+      }
+    }
+
+    AsyncFunction("getPendingTransactions") {
+      ShieldStore.getPendingTransactions(context)
+    }
+
+    AsyncFunction("removePendingTransaction") { id: String ->
+      ShieldStore.removePendingTransaction(context, id)
+    }
+
+    AsyncFunction("clearPendingTransactions") {
+      ShieldStore.clearPendingTransactions(context)
     }
 
     // --- Brutal Alarm Engine ---

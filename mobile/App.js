@@ -12,6 +12,7 @@ import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Haptics from "expo-haptics";
 import * as Linking from "expo-linking";
+import * as Notifications from "expo-notifications";
 import {
   PlusJakartaSans_400Regular,
   PlusJakartaSans_500Medium,
@@ -20,7 +21,7 @@ import {
   PlusJakartaSans_800ExtraBold,
   useFonts,
 } from "@expo-google-fonts/plus-jakarta-sans";
-import { DarkTheme, DefaultTheme, NavigationContainer } from "@react-navigation/native";
+import { createNavigationContainerRef, DarkTheme, DefaultTheme, NavigationContainer } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { Ionicons } from "@expo/vector-icons";
@@ -48,6 +49,7 @@ import HomeScreen from "./src/screens/HomeScreen";
 import LoginScreen from "./src/screens/LoginScreen";
 import MenuScreen from "./src/screens/MenuScreen";
 import NotesScreen from "./src/screens/NotesScreen";
+import ProfileScreen from "./src/screens/ProfileScreen";
 import RegisterScreen from "./src/screens/RegisterScreen";
 import SettingsScreen from "./src/screens/SettingsScreen";
 import SocialScreen from "./src/screens/SocialScreen";
@@ -58,6 +60,7 @@ import { FONTS, RADII } from "./src/theme";
 const Stack = createNativeStackNavigator();
 const MenuStack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
+const navigationRef = createNavigationContainerRef();
 
 const TAB_ICONS = {
   Home: { focused: "today", unfocused: "today-outline" },
@@ -119,6 +122,7 @@ function MenuStackScreen() {
       <MenuStack.Screen name="Notes" component={NotesScreen} />
       <MenuStack.Screen name="Social" component={SocialScreen} />
       <MenuStack.Screen name="Settings" component={SettingsScreen} />
+      <MenuStack.Screen name="Profile" component={ProfileScreen} />
     </MenuStack.Navigator>
   );
 }
@@ -148,7 +152,10 @@ function MainTabs() {
         tabBarLabelStyle: {
           fontFamily: FONTS.bold,
           fontSize: 10.5,
-          marginTop: 1,
+          lineHeight: 13,
+          marginTop: 2,
+          includeFontPadding: false,
+          textAlignVertical: "center",
         },
         tabBarButton: (props) => <CustomTabButton {...props} />,
         tabBarIcon: ({ focused, color }) => {
@@ -257,6 +264,27 @@ function RootNavigator() {
     return () => sub.remove();
   }, [user?.id]);
 
+  // Tangani ketukan notifikasi Mode M-Banking agar langsung menuju YoutubeShield.
+  useEffect(() => {
+    if (!user?.id) return undefined;
+
+    const handleNotifResponse = (response) => {
+      const data = response?.notification?.request?.content?.data;
+      if (data?.route === "YoutubeShield" && navigationRef.isReady()) {
+        navigationRef.navigate("Menu", { screen: "YoutubeShield" });
+      }
+    };
+
+    Notifications.getLastNotificationResponseAsync()
+      .then((res) => {
+        if (res) handleNotifResponse(res);
+      })
+      .catch(() => {});
+
+    const sub = Notifications.addNotificationResponseReceivedListener(handleNotifResponse);
+    return () => sub.remove();
+  }, [user?.id]);
+
   if (loading || (!fontsLoaded && !fontError)) {
     return (
       <View style={[styles.splash, { backgroundColor: colors.bg }]}>
@@ -293,7 +321,7 @@ function RootNavigator() {
   };
 
   return (
-    <NavigationContainer theme={navTheme}>
+    <NavigationContainer ref={navigationRef} theme={navTheme}>
       <StatusBar style={isDark ? "light" : "dark"} />
       {activeAlarm ? (
         <AlarmRingScreen
@@ -339,6 +367,7 @@ const styles = StyleSheet.create({
   },
   loadingText: {
     fontSize: 14,
+    includeFontPadding: false,
   },
   tabPressable: {
     flex: 1,
@@ -348,7 +377,8 @@ const styles = StyleSheet.create({
   },
   tabInnerPill: {
     width: "92%",
-    paddingVertical: 5,
+    minHeight: 44,
+    paddingVertical: 4,
     borderRadius: RADII.md,
     alignItems: "center",
     justifyContent: "center",

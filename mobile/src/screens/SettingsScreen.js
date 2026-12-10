@@ -12,11 +12,13 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import Constants from "expo-constants";
 import * as Haptics from "expo-haptics";
 import { Ionicons } from "@expo/vector-icons";
 import GradientButton from "../components/GradientButton";
 import ScreenHeader from "../components/ScreenHeader";
 import SurfaceCard from "../components/SurfaceCard";
+import UserAvatar from "../components/UserAvatar";
 import { updateProfile } from "../lib/api";
 import { useAuth } from "../lib/AuthContext";
 import {
@@ -171,6 +173,29 @@ export default function SettingsScreen({ navigation }) {
           />
         }
       >
+        {/* Akses Cepat ke Halaman Profil & Akun Lengkap */}
+        <SurfaceCard>
+          <Pressable
+            onPress={() => navigation.navigate("Profile")}
+            style={({ pressed }) => [styles.profileLinkRow, { opacity: pressed ? 0.8 : 1 }]}
+          >
+            <UserAvatar
+              name={user?.name || "J"}
+              avatarUrl={user?.avatar_url}
+              size={48}
+            />
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={[styles.rowTitle, { color: colors.text }]} numberOfLines={1}>
+                {user?.name || "Profil Saya"}
+              </Text>
+              <Text style={[styles.rowSub, { color: colors.brand }]} numberOfLines={1}>
+                Foto profil, @username, bio &amp; password →
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+          </Pressable>
+        </SurfaceCard>
+
         {/* Profil & @username */}
         <SurfaceCard>
           <Text style={[styles.sectionTitle, { color: colors.text }]}>
@@ -343,6 +368,10 @@ export default function SettingsScreen({ navigation }) {
           <Ionicons name="log-out-outline" size={19} color={colors.danger} />
           <Text style={[styles.logoutText, { color: colors.danger }]}>Keluar dari Akun</Text>
         </Pressable>
+
+        <Text style={[styles.versionFooter, { color: colors.textMuted }]}>
+          Jibun v{Constants.expoConfig?.version || "1.1.0"}
+        </Text>
       </ScrollView>
     </SafeAreaView>
   );
@@ -351,16 +380,63 @@ export default function SettingsScreen({ navigation }) {
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   content: { padding: 16, paddingBottom: 32, gap: 14 },
-  sectionTitle: { fontFamily: FONTS.bold, fontSize: 16 },
-  label: { fontFamily: FONTS.semibold, fontSize: 12 },
-  input: { borderWidth: 1, borderRadius: RADII.md, paddingHorizontal: 14, paddingVertical: 11, fontFamily: FONTS.medium, fontSize: 14 },
+  profileLinkRow: { flexDirection: "row", alignItems: "center", gap: 12 },
+  sectionTitle: { fontFamily: FONTS.bold, fontSize: 16, includeFontPadding: false },
+  label: { fontFamily: FONTS.semibold, fontSize: 12, includeFontPadding: false },
+  input: {
+    borderWidth: 1,
+    borderRadius: RADII.md,
+    minHeight: 46,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    fontFamily: FONTS.medium,
+    fontSize: 14,
+    includeFontPadding: false,
+  },
   switchRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
   divider: { height: 1 },
-  rowTitle: { fontFamily: FONTS.bold, fontSize: 14 },
-  rowSub: { fontFamily: FONTS.regular, fontSize: 12, lineHeight: 17 },
-  outlineBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, borderWidth: 1, borderRadius: RADII.md, paddingVertical: 12 },
-  outlineBtnText: { fontFamily: FONTS.bold, fontSize: 13 },
+  rowTitle: { fontFamily: FONTS.bold, fontSize: 14, includeFontPadding: false },
+  rowSub: { fontFamily: FONTS.regular, fontSize: 12, lineHeight: 17, includeFontPadding: false },
+  outlineBtn: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: RADII.md,
+    paddingVertical: 11,
+  },
+  outlineBtnText: {
+    fontFamily: FONTS.bold,
+    fontSize: 13,
+    lineHeight: 17,
+    includeFontPadding: false,
+    textAlignVertical: "center",
+  },
   reminderRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingTop: 10 },
-  logoutBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, borderWidth: 1, borderRadius: RADII.md, paddingVertical: 14 },
-  logoutText: { fontFamily: FONTS.bold, fontSize: 15 },
+  logoutBtn: {
+    minHeight: 48,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: RADII.md,
+    paddingVertical: 12,
+  },
+  logoutText: {
+    fontFamily: FONTS.bold,
+    fontSize: 15,
+    lineHeight: 19,
+    includeFontPadding: false,
+    textAlignVertical: "center",
+  },
+  versionFooter: {
+    fontFamily: FONTS.medium,
+    fontSize: 12,
+    textAlign: "center",
+    marginTop: 4,
+    includeFontPadding: false,
+  },
 });

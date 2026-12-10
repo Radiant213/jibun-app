@@ -15,6 +15,7 @@ import * as Haptics from "expo-haptics";
 import { Ionicons } from "@expo/vector-icons";
 import ScreenHeader from "../components/ScreenHeader";
 import SurfaceCard from "../components/SurfaceCard";
+import UserAvatar from "../components/UserAvatar";
 import {
   acceptFriend,
   deleteFriend,
@@ -140,7 +141,7 @@ export default function SocialScreen({ navigation }) {
       >
         {!user?.username && (
           <Pressable
-            onPress={() => navigation?.navigate("Settings")}
+            onPress={() => navigation?.navigate("Profile")}
             style={[styles.banner, { backgroundColor: `${colors.amber}22`, borderColor: colors.amber }]}
           >
             <Ionicons name="at-circle" size={20} color={colors.amber} />
@@ -179,6 +180,7 @@ export default function SocialScreen({ navigation }) {
 
           {results.map((u) => (
             <View key={u.id} style={[styles.rowBox, { borderColor: colors.border, backgroundColor: colors.bg }]}>
+              <UserAvatar name={u.name} avatarUrl={u.avatar_url} size={36} />
               <View style={{ flex: 1 }}>
                 <Text style={[styles.rowName, { color: colors.text }]}>{u.name}</Text>
                 <Text style={[styles.rowMeta, { color: colors.textMuted }]}>
@@ -202,9 +204,10 @@ export default function SocialScreen({ navigation }) {
             </Text>
             {overview.incoming_requests.map((f) => (
               <View key={f.id} style={[styles.rowBox, { borderColor: colors.border, backgroundColor: colors.bg }]}>
+                <UserAvatar name={f.name} avatarUrl={f.avatar_url} size={36} />
                 <View style={{ flex: 1 }}>
-                  <Text style={[styles.rowName, { color: colors.text }]}>{f.name}</Text>
-                  <Text style={[styles.rowMeta, { color: colors.textMuted }]}>
+                  <Text style={[styles.rowName, { color: colors.text }]} numberOfLines={1}>{f.name}</Text>
+                  <Text style={[styles.rowMeta, { color: colors.textMuted }]} numberOfLines={1}>
                     @{f.username || "—"}
                   </Text>
                 </View>
@@ -247,11 +250,12 @@ export default function SocialScreen({ navigation }) {
                 <Text style={[styles.rank, { color: idx === 0 ? colors.amber : colors.coral }]}>
                   #{idx + 1}
                 </Text>
+                <UserAvatar name={entry.name} avatarUrl={entry.avatar_url} size={36} />
                 <View style={{ flex: 1 }}>
-                  <Text style={[styles.rowName, { color: colors.text }]}>
+                  <Text style={[styles.rowName, { color: colors.text }]} numberOfLines={1}>
                     {entry.name} {entry.is_me ? "(Kamu)" : ""}
                   </Text>
-                  <Text style={[styles.rowMeta, { color: colors.textMuted }]}>
+                  <Text style={[styles.rowMeta, { color: colors.textMuted }]} numberOfLines={1}>
                     @{entry.username || "—"}
                   </Text>
                 </View>
@@ -278,6 +282,7 @@ export default function SocialScreen({ navigation }) {
           ) : (
             overview.friends.map((f) => (
               <View key={f.id} style={[styles.rowBox, { borderColor: colors.border, backgroundColor: colors.bg }]}>
+                <UserAvatar name={f.name} avatarUrl={f.avatar_url} size={36} />
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.rowName, { color: colors.text }]}>{f.name}</Text>
                   <Text style={[styles.rowMeta, { color: colors.textMuted }]}>
@@ -321,21 +326,46 @@ const styles = StyleSheet.create({
   safe: { flex: 1 },
   container: { padding: 16, paddingBottom: 32, gap: 14 },
   banner: { flexDirection: "row", alignItems: "center", gap: 10, borderWidth: 1, borderRadius: RADII.md, padding: 12 },
-  bannerText: { flex: 1, fontFamily: FONTS.semibold, fontSize: 12 },
+  bannerText: { flex: 1, fontFamily: FONTS.semibold, fontSize: 12, includeFontPadding: false },
   errorBox: { borderRadius: RADII.md, padding: 12 },
-  errorText: { fontFamily: FONTS.semibold, fontSize: 13 },
+  errorText: { fontFamily: FONTS.semibold, fontSize: 13, includeFontPadding: false },
   sectionHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  cardTitle: { fontFamily: FONTS.bold, fontSize: 16 },
-  searchRow: { flexDirection: "row", gap: 8 },
-  input: { flex: 1, borderWidth: 1, borderRadius: RADII.md, paddingHorizontal: 14, paddingVertical: 11, fontFamily: FONTS.medium, fontSize: 14 },
-  searchBtn: { width: 46, borderRadius: RADII.md, alignItems: "center", justifyContent: "center" },
+  cardTitle: { fontFamily: FONTS.bold, fontSize: 16, includeFontPadding: false },
+  searchRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  input: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: RADII.md,
+    minHeight: 46,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    fontFamily: FONTS.medium,
+    fontSize: 14,
+    includeFontPadding: false,
+  },
+  searchBtn: { width: 46, height: 46, borderRadius: 23, alignItems: "center", justifyContent: "center" },
   rowBox: { flexDirection: "row", alignItems: "center", gap: 10, borderWidth: 1, borderRadius: RADII.md, padding: 12 },
-  rowName: { fontFamily: FONTS.bold, fontSize: 14 },
-  rowMeta: { fontFamily: FONTS.regular, fontSize: 12 },
-  rank: { fontFamily: FONTS.extrabold, fontSize: 15, width: 28 },
-  xpText: { fontFamily: FONTS.extrabold, fontSize: 13 },
-  smallBtn: { borderRadius: RADII.pill, paddingHorizontal: 12, paddingVertical: 7 },
-  smallBtnText: { fontFamily: FONTS.bold, color: "#FFFFFF", fontSize: 12 },
-  emptyText: { fontFamily: FONTS.regular, fontSize: 13, fontStyle: "italic" },
+  rowName: { fontFamily: FONTS.bold, fontSize: 14, includeFontPadding: false },
+  rowMeta: { fontFamily: FONTS.regular, fontSize: 12, includeFontPadding: false },
+  rank: { fontFamily: FONTS.extrabold, fontSize: 15, width: 28, includeFontPadding: false },
+  xpText: { fontFamily: FONTS.extrabold, fontSize: 13, includeFontPadding: false },
+  smallBtn: {
+    flexShrink: 0,
+    minHeight: 32,
+    borderRadius: RADII.pill,
+    paddingHorizontal: 13,
+    paddingVertical: 6,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  smallBtnText: {
+    fontFamily: FONTS.bold,
+    color: "#FFFFFF",
+    fontSize: 12,
+    lineHeight: 16,
+    includeFontPadding: false,
+    textAlignVertical: "center",
+  },
+  emptyText: { fontFamily: FONTS.regular, fontSize: 13, fontStyle: "italic", includeFontPadding: false },
   nudgeBox: { paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth },
 });

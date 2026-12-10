@@ -21,6 +21,7 @@ import CustomPickerModal, { PickerField } from "../components/CustomPickerModal"
 import GradientButton from "../components/GradientButton";
 import JibunLogo from "../components/JibunLogo";
 import SurfaceCard from "../components/SurfaceCard";
+import UserAvatar from "../components/UserAvatar";
 import {
   createHabit,
   createHomeReset,
@@ -344,19 +345,29 @@ export default function HomeScreen({ navigation }) {
       >
         {/* Header Modern */}
         <View style={styles.headerRow}>
-          <View style={styles.headerLeft}>
-            <View style={[styles.logoFrame, { backgroundColor: colors.card, borderColor: colors.border }]}>
-              <JibunLogo size={28} />
+          <Pressable
+            onPress={() => navigation?.navigate("Menu", { screen: "Profile" })}
+            style={({ pressed }) => [styles.headerLeft, { opacity: pressed ? 0.8 : 1 }]}
+          >
+            <View style={[styles.avatarRing, { borderColor: `${colors.brand}55` }]}>
+              <UserAvatar
+                name={user?.name || "Teman"}
+                avatarUrl={user?.avatar_url}
+                size={40}
+              />
             </View>
             <View style={{ flex: 1 }}>
               <Text style={[styles.greeting, { color: colors.text }]} numberOfLines={1}>
                 Halo, {user?.name || "Teman"}
               </Text>
-              <Text style={[styles.dateText, { color: colors.textMuted }]}>
-                {formatTodayHeader()}
-              </Text>
+              <View style={styles.dateBrandRow}>
+                <JibunLogo size={13} />
+                <Text style={[styles.dateText, { color: colors.textMuted }]} numberOfLines={1}>
+                  {formatTodayHeader()}
+                </Text>
+              </View>
             </View>
-          </View>
+          </Pressable>
 
           <View style={styles.badgesRow}>
             <View style={[styles.pill, { backgroundColor: `${colors.amber}24` }]}>
@@ -817,46 +828,47 @@ const styles = StyleSheet.create({
   container: { padding: 16, paddingBottom: 32, gap: 16 },
   headerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
   headerLeft: { flexDirection: "row", alignItems: "center", gap: 10, flex: 1 },
-  logoFrame: { width: 42, height: 42, borderRadius: 14, borderWidth: 1, alignItems: "center", justifyContent: "center" },
-  greeting: { fontFamily: FONTS.extrabold, fontSize: 19 },
-  dateText: { fontFamily: FONTS.medium, fontSize: 12, marginTop: 1 },
+  avatarRing: { width: 44, height: 44, borderRadius: 22, borderWidth: 1.5, alignItems: "center", justifyContent: "center" },
+  greeting: { fontFamily: FONTS.extrabold, fontSize: 18, includeFontPadding: false },
+  dateBrandRow: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 2 },
+  dateText: { fontFamily: FONTS.medium, fontSize: 12, includeFontPadding: false },
   badgesRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  pill: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: RADII.pill },
-  pillText: { fontFamily: FONTS.bold, fontSize: 12 },
-  xpGradientPill: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 6, borderRadius: RADII.pill },
-  xpGradientText: { fontFamily: FONTS.extrabold, fontSize: 12, color: "#FFFFFF" },
-  xpToast: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingVertical: 10, paddingHorizontal: 14, borderRadius: RADII.md },
-  xpToastText: { fontFamily: FONTS.bold, color: "#FFFFFF", fontSize: 13 },
+  pill: { minHeight: 28, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 5, borderRadius: RADII.pill },
+  pillText: { fontFamily: FONTS.bold, fontSize: 12, lineHeight: 15, includeFontPadding: false, textAlignVertical: "center" },
+  xpGradientPill: { minHeight: 28, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 5, borderRadius: RADII.pill },
+  xpGradientText: { fontFamily: FONTS.extrabold, fontSize: 12, lineHeight: 15, color: "#FFFFFF", includeFontPadding: false, textAlignVertical: "center" },
+  xpToast: { minHeight: 40, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingVertical: 9, paddingHorizontal: 14, borderRadius: RADII.md },
+  xpToastText: { fontFamily: FONTS.bold, color: "#FFFFFF", fontSize: 13, lineHeight: 17, includeFontPadding: false, textAlignVertical: "center" },
   errorBox: { borderRadius: RADII.md, padding: 12 },
-  errorText: { fontFamily: FONTS.semibold, fontSize: 13 },
+  errorText: { fontFamily: FONTS.semibold, fontSize: 13, includeFontPadding: false },
   sectionHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 8 },
-  cardTitle: { fontFamily: FONTS.bold, fontSize: 17 },
-  cardSub: { fontFamily: FONTS.regular, fontSize: 12, marginTop: 1 },
-  miniLink: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: RADII.pill },
-  miniLinkText: { fontFamily: FONTS.bold, fontSize: 12 },
+  cardTitle: { fontFamily: FONTS.bold, fontSize: 17, includeFontPadding: false },
+  cardSub: { fontFamily: FONTS.regular, fontSize: 12, marginTop: 1, includeFontPadding: false },
+  miniLink: { minHeight: 28, paddingHorizontal: 11, paddingVertical: 5, borderRadius: RADII.pill, alignItems: "center", justifyContent: "center" },
+  miniLinkText: { fontFamily: FONTS.bold, fontSize: 12, lineHeight: 15, includeFontPadding: false, textAlignVertical: "center" },
   telemetryGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   metricTile: { width: "48.6%", borderWidth: 1, borderRadius: RADII.md, padding: 11, gap: 4 },
-  metricIcon: { width: 28, height: 28, borderRadius: 9, alignItems: "center", justifyContent: "center", marginBottom: 2 },
-  metricVal: { fontFamily: FONTS.extrabold, fontSize: 15 },
-  metricLabel: { fontFamily: FONTS.medium, fontSize: 11 },
+  metricIcon: { width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center", marginBottom: 2 },
+  metricVal: { fontFamily: FONTS.extrabold, fontSize: 15, includeFontPadding: false },
+  metricLabel: { fontFamily: FONTS.medium, fontSize: 11, includeFontPadding: false },
   ytBox: { borderWidth: 1, borderRadius: RADII.md, padding: 12, gap: 8 },
   ytTopRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  ytLabel: { fontFamily: FONTS.semibold, fontSize: 13 },
-  ytCount: { fontFamily: FONTS.bold, fontSize: 12 },
+  ytLabel: { fontFamily: FONTS.semibold, fontSize: 13, includeFontPadding: false },
+  ytCount: { fontFamily: FONTS.bold, fontSize: 12, includeFontPadding: false },
   ytTrack: { height: 8, borderRadius: RADII.pill, overflow: "hidden" },
   ytFill: { height: "100%", borderRadius: RADII.pill },
-  addChip: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 11, paddingVertical: 6, borderRadius: RADII.pill },
-  addChipText: { fontFamily: FONTS.bold, fontSize: 12 },
+  addChip: { minHeight: 30, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, paddingHorizontal: 11, paddingVertical: 6, borderRadius: RADII.pill },
+  addChipText: { fontFamily: FONTS.bold, fontSize: 12, lineHeight: 15, includeFontPadding: false, textAlignVertical: "center" },
   unlockBanner: { flexDirection: "row", alignItems: "center", gap: 8, padding: 11, borderRadius: RADII.md, borderWidth: 1 },
-  unlockText: { fontFamily: FONTS.semibold, fontSize: 12, flex: 1 },
-  emptyText: { fontFamily: FONTS.regular, fontSize: 13, fontStyle: "italic", paddingVertical: 4 },
+  unlockText: { fontFamily: FONTS.semibold, fontSize: 12, flex: 1, lineHeight: 17, includeFontPadding: false },
+  emptyText: { fontFamily: FONTS.regular, fontSize: 13, fontStyle: "italic", paddingVertical: 4, includeFontPadding: false },
   row: { flexDirection: "row", alignItems: "center", gap: 10, borderWidth: 1, borderRadius: RADII.md, padding: 12 },
   checkbox: { width: 22, height: 22, borderRadius: 7, borderWidth: 1.8, alignItems: "center", justifyContent: "center" },
-  rowLabel: { fontFamily: FONTS.semibold, fontSize: 14 },
-  tagPill: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: RADII.pill },
-  tagText: { fontFamily: FONTS.bold, fontSize: 10 },
-  inputLabel: { fontFamily: FONTS.semibold, fontSize: 12 },
-  input: { borderWidth: 1, borderRadius: RADII.md, paddingHorizontal: 14, paddingVertical: 11, fontFamily: FONTS.medium, fontSize: 14 },
+  rowLabel: { fontFamily: FONTS.semibold, fontSize: 14, lineHeight: 19, includeFontPadding: false },
+  tagPill: { minHeight: 22, paddingHorizontal: 8, paddingVertical: 3, borderRadius: RADII.pill, alignItems: "center", justifyContent: "center" },
+  tagText: { fontFamily: FONTS.bold, fontSize: 10, lineHeight: 13, includeFontPadding: false, textAlignVertical: "center" },
+  inputLabel: { fontFamily: FONTS.semibold, fontSize: 12, includeFontPadding: false },
+  input: { borderWidth: 1, borderRadius: RADII.md, minHeight: 46, paddingHorizontal: 14, paddingVertical: 11, fontFamily: FONTS.medium, fontSize: 14, includeFontPadding: false },
   switchRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
-  switchLabel: { fontFamily: FONTS.medium, fontSize: 13, flex: 1 },
+  switchLabel: { fontFamily: FONTS.medium, fontSize: 13, flex: 1, includeFontPadding: false },
 });

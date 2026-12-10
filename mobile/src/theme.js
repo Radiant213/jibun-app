@@ -41,8 +41,16 @@ export const FONTS = {
   extrabold: "PlusJakartaSans_800ExtraBold",
 };
 
+export const TYPE_RESET = {
+  includeFontPadding: false,
+  textAlignVertical: "center",
+};
+
 export function font(weight = "regular") {
-  return { fontFamily: FONTS[weight] || FONTS.regular };
+  return {
+    fontFamily: FONTS[weight] || FONTS.regular,
+    includeFontPadding: false,
+  };
 }
 
 export const RADII = {

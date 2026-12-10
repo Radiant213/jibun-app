@@ -210,6 +210,34 @@ export async function sendTestNotification() {
   });
 }
 
+export async function scheduleBankModeReminder(minutes = 3) {
+  try {
+    await ensureNotificationPermission();
+    const channelPatch = Platform.OS === "android" ? { channelId: CHANNEL_ID } : {};
+    const safeMinutes = Math.max(1, Math.min(15, Math.round(Number(minutes) || 3)));
+    const identifier = "jibun-bank-mode-reminder";
+
+    await Notifications.cancelScheduledNotificationAsync(identifier).catch(() => {});
+    await Notifications.scheduleNotificationAsync({
+      identifier,
+      content: {
+        title: "Mode M-Banking Selesai",
+        body: "Selesai transaksi di m-banking? Ketuk untuk aktifkan kembali Jibun Shield",
+        sound: "default",
+        data: { route: "YoutubeShield", openAccessibility: true },
+      },
+      trigger: {
+        type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+        seconds: safeMinutes * 60,
+        repeats: false,
+        ...channelPatch,
+      },
+    });
+  } catch {
+    // Jangan blokir pembukaan M-Banking jika izin notifikasi belum diberikan
+  }
+}
+
 // Mendaftarkan Expo Push Token secara aman (tidak error jika Firebase belum dikonfigurasi).
 export async function registerExpoPushTokenIfPossible(onSaveToken) {
   try {

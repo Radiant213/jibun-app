@@ -7,9 +7,11 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
@@ -30,8 +32,9 @@ class JibunShieldAccessibilityService : AccessibilityService() {
     "nonaktifkan",
     "disable"
   )
-  private val shortsViewIds = listOf(
-    "com.google.android.youtube:id/reel_recycler",
+
+  // HANYA ID player layar penuh Shorts (bukan rak carousel reel_shelf / reel_item di Beranda).
+  private val fullscreenShortsViewIds = listOf(
     "com.google.android.youtube:id/reel_watch_player",
     "com.google.android.youtube:id/reel_player_page_container",
     "com.google.android.youtube:id/shorts_player_view_pager"
@@ -51,10 +54,12 @@ class JibunShieldAccessibilityService : AccessibilityService() {
       val config = ShieldStore.loadConfig(this)
       val now = System.currentTimeMillis()
 
-      // Anti-tamper Pengaturan Android saat Strict Lock aktif (independen dari emergency YouTube).
+      // Anti-tamper Pengaturan Android saat Strict Lock aktif,
+      // namun izinkan penuh bila Mode M-Banking (bankModeUntil) masih berjalan.
       if (eventPkg == ShieldStore.SETTINGS_PACKAGE || rootPkg == ShieldStore.SETTINGS_PACKAGE) {
-        if (now < config.strictLockUntil && isTamperingJibunSettings(root)) {
+        if (now < config.strictLockUntil && now >= config.bankModeUntil && isTamperingJibunSettings(root)) {
           val endFormatted = ShieldStore.formatStrictLockEndTime(config.strictLockUntil)
+          ShieldStore.recordBlockEvent(this, "Strict Lock: Pengaturan Jibun dikunci")
           kickWithLockScreen(
             badge = "STRICT LOCK AKTIF",
             title = "Pengaturan Jibun Dikunci",
@@ -65,7 +70,7 @@ class JibunShieldAccessibilityService : AccessibilityService() {
         return
       }
 
-      if (eventPkg != ShieldStore.YOUTUBE_PACKAGE && rootPkg != ShieldStore.YOUTUBE_PACKAGE) {
+      if (rootPkg != ShieldStore.YOUTUBE_PACKAGE) {
         return
       }
 
@@ -76,6 +81,7 @@ class JibunShieldAccessibilityService : AccessibilityService() {
 
       // 1. Cek Mode Jam Tidur (prioritas tertinggi).
       if (config.bedtimeEnabled && ShieldStore.isWithinBedtime(config.bedtimeStart, config.bedtimeEnd)) {
+        ShieldStore.recordBlockEvent(this, "Mode Jam Tidur (${config.bedtimeStart}–${config.bedtimeEnd})")
         kickWithLockScreen(
           badge = "MODE JAM TIDUR",
           title = "Waktunya Tidur",
@@ -95,6 +101,10 @@ class JibunShieldAccessibilityService : AccessibilityService() {
         }
 
         if (cachedYoutubeMinutes >= config.dailyQuotaMinutes) {
+          ShieldStore.recordBlockEvent(
+            this,
+            "Kuota YouTube Habis ($cachedYoutubeMinutes/${config.dailyQuotaMinutes} mnt)"
+          )
           kickWithLockScreen(
             badge = "KUOTA HARIAN HABIS",
             title = "Kuota YouTube Habis",
@@ -105,10 +115,11 @@ class JibunShieldAccessibilityService : AccessibilityService() {
         }
       }
 
-      // 3. Cek Blokir YouTube Shorts Permanen.
-      if (config.blockShorts && isViewingShorts(root)) {
-        if (now - lastBackAt >= 600L) {
+      // 3. Cek Blokir YouTube Shorts Permanen — hanya saat player fullscreen benar-benar tampil >= 55% layar.
+      if (config.blockShorts && isViewingFullscreenShorts(root)) {
+        if (now - lastBackAt >= 1_350L) {
           lastBackAt = now
+          ShieldStore.recordBlockEvent(this, "Shorts Player Diblokir")
           performGlobalAction(GLOBAL_ACTION_BACK)
         }
       }
@@ -202,41 +213,44 @@ class JibunShieldAccessibilityService : AccessibilityService() {
     }
   }
 
-  private fun isViewingShorts(root: AccessibilityNodeInfo): Boolean {
-    for (viewId in shortsViewIds) {
-      val matches = root.findAccessibilityNodeInfosByViewId(viewId)
-      if (matches.any { it.isVisibleToUser }) {
-        return true
+  private fun getScreenDimensions(): Pair<Int, Int> {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+      val bounds = wm?.currentWindowMetrics?.bounds
+      if (bounds != null && bounds.width() > 0 && bounds.height() > 0) {
+        return bounds.width() to bounds.height()
       }
     }
+    val dm = resources.displayMetrics
+    return dm.widthPixels.coerceAtLeast(1) to dm.heightPixels.coerceAtLeast(1)
+  }
 
-    val queue = ArrayDeque<AccessibilityNodeInfo>()
-    queue.addLast(root)
-    var inspected = 0
+  private fun isViewingFullscreenShorts(root: AccessibilityNodeInfo): Boolean {
+    val (screenWidth, screenHeight) = getScreenDimensions()
+    val minPlayerHeight = (screenHeight * 0.55f).toInt()
+    val minVisibleWidth = (screenWidth * 0.40f).toInt()
+    val rect = Rect()
 
-    while (queue.isNotEmpty() && inspected < 280) {
-      val node = queue.removeFirst()
-      inspected++
+    for (viewId in fullscreenShortsViewIds) {
+      val matches = root.findAccessibilityNodeInfosByViewId(viewId)
+      for (node in matches) {
+        if (!node.isVisibleToUser) continue
+        node.getBoundsInScreen(rect)
 
-      if (node.isVisibleToUser) {
-        val viewId = node.viewIdResourceName
-        if (viewId != null && viewId.contains("reel_", ignoreCase = true)) {
+        val visibleLeft = rect.left.coerceAtLeast(0)
+        val visibleTop = rect.top.coerceAtLeast(0)
+        val visibleRight = rect.right.coerceAtMost(screenWidth)
+        val visibleBottom = rect.bottom.coerceAtMost(screenHeight)
+
+        val visibleWidth = (visibleRight - visibleLeft).coerceAtLeast(0)
+        val visibleHeight = (visibleBottom - visibleTop).coerceAtLeast(0)
+
+        if (rect.height() >= minPlayerHeight &&
+          visibleHeight >= minPlayerHeight &&
+          visibleWidth >= minVisibleWidth
+        ) {
           return true
         }
-
-        val desc = node.contentDescription?.toString()
-        if (desc != null && desc.contains("reel_", ignoreCase = true)) {
-          return true
-        }
-
-        if (node.isSelected && hasShortsTabLabel(node)) {
-          return true
-        }
-      }
-
-      for (i in 0 until node.childCount) {
-        val child = node.getChild(i) ?: continue
-        queue.addLast(child)
       }
     }
     return false
@@ -275,25 +289,5 @@ class JibunShieldAccessibilityService : AccessibilityService() {
       }
     }
     return false
-  }
-
-  private fun hasShortsTabLabel(node: AccessibilityNodeInfo): Boolean {
-    if (matchesShortsTabText(node.contentDescription) || matchesShortsTabText(node.text)) {
-      return true
-    }
-    for (i in 0 until node.childCount) {
-      val child = node.getChild(i) ?: continue
-      if (matchesShortsTabText(child.contentDescription) || matchesShortsTabText(child.text)) {
-        return true
-      }
-    }
-    return false
-  }
-
-  private fun matchesShortsTabText(raw: CharSequence?): Boolean {
-    val label = raw?.toString()?.trim() ?: return false
-    return label.equals("Shorts", ignoreCase = true) ||
-      label.startsWith("Shorts,", ignoreCase = true) ||
-      label.equals("Tab Shorts", ignoreCase = true)
   }
 }

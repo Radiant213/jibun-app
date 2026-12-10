@@ -1,4 +1,5 @@
 <resources>
   <string name="jibun_shield_service_label">Jibun Shield</string>
   <string name="jibun_shield_service_description">Memantau aplikasi YouTube secara lokal untuk memblokir YouTube Shorts, membatasi kuota harian, dan mengaktifkan Mode Jam Tidur.</string>
+  <string name="jibun_finance_listener_label">Jibun Auto-Keuangan</string>
 </resources>

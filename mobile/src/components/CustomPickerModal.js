@@ -149,6 +149,7 @@ const styles = StyleSheet.create({
   fieldLabel: {
     fontFamily: FONTS.semibold,
     fontSize: 12,
+    includeFontPadding: false,
   },
   fieldBox: {
     flexDirection: "row",
@@ -156,14 +157,17 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     borderWidth: 1,
     borderRadius: RADII.md,
+    minHeight: 46,
     paddingHorizontal: 14,
-    paddingVertical: 12,
+    paddingVertical: 11,
     gap: 8,
   },
   fieldValue: {
     flex: 1,
     fontFamily: FONTS.medium,
     fontSize: 14,
+    includeFontPadding: false,
+    textAlignVertical: "center",
   },
   overlay: {
     flex: 1,
@@ -192,11 +196,12 @@ const styles = StyleSheet.create({
   title: {
     fontFamily: FONTS.bold,
     fontSize: 17,
+    includeFontPadding: false,
   },
   closeBtn: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -227,10 +232,12 @@ const styles = StyleSheet.create({
   optionLabel: {
     fontFamily: FONTS.semibold,
     fontSize: 14,
+    includeFontPadding: false,
   },
   optionSub: {
     fontFamily: FONTS.regular,
     fontSize: 12,
     marginTop: 1,
+    includeFontPadding: false,
   },
 });

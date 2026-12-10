@@ -55,26 +55,33 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   iconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: RADII.pill,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     alignItems: "center",
     justifyContent: "center",
   },
   placeholder: {
-    width: 36,
-    height: 36,
+    width: 38,
+    height: 38,
   },
   titleWrap: {
     flex: 1,
     alignItems: "center",
+    justifyContent: "center",
   },
   title: {
     fontFamily: FONTS.bold,
     fontSize: 17,
+    lineHeight: 22,
+    includeFontPadding: false,
+    textAlignVertical: "center",
   },
   subtitle: {
     fontFamily: FONTS.regular,
     fontSize: 11,
+    lineHeight: 15,
+    includeFontPadding: false,
+    textAlignVertical: "center",
   },
 });

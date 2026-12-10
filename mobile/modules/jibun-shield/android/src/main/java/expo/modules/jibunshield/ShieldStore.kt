@@ -2,6 +2,7 @@ package expo.modules.jibunshield
 
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.AppOpsManager
+import android.app.KeyguardManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.ComponentName
@@ -9,6 +10,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
@@ -27,7 +29,8 @@ data class ShieldConfig(
   val bedtimeStart: String,
   val bedtimeEnd: String,
   val emergencyUnlockUntil: Long,
-  val strictLockUntil: Long
+  val strictLockUntil: Long,
+  val bankModeUntil: Long
 )
 
 data class BrutalAlarmConfig(
@@ -137,6 +140,9 @@ internal object ShieldStore {
   private const val KEY_BEDTIME_END = "bedtimeEnd"
   private const val KEY_EMERGENCY_UNTIL = "emergencyUnlockUntil"
   private const val KEY_STRICT_LOCK_UNTIL = "strictLockUntil"
+  private const val KEY_BANK_MODE_UNTIL = "bankModeUntil"
+  private const val KEY_LAST_BLOCK_REASON = "lastBlockReason"
+  private const val KEY_LAST_BLOCK_TIME = "lastBlockTime"
 
   private const val KEY_YT_ALERT_75_DATE = "ytAlert75Date"
   private const val KEY_YT_ALERT_90_DATE = "ytAlert90Date"
@@ -145,6 +151,9 @@ internal object ShieldStore {
   private const val KEY_ACTIVE_ALARM_JSON = "activeAlarmJson"
   private const val KEY_ACTIVE_ALARM_FIRED_AT = "activeAlarmFiredAt"
   private const val KEY_ALARM_COMPLETED_PREFIX = "alarmCompletedDate_"
+
+  private const val KEY_PENDING_FINANCE_TX = "pending_finance_tx"
+  private const val KEY_RECENT_FINANCE_FP = "recent_finance_fingerprints"
 
   private fun prefs(context: Context): SharedPreferences =
     context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -170,20 +179,36 @@ internal object ShieldStore {
       bedtimeStart = sanitizeTime(p.getString(KEY_BEDTIME_START, "22:30"), "22:30"),
       bedtimeEnd = sanitizeTime(p.getString(KEY_BEDTIME_END, "06:00"), "06:00"),
       emergencyUnlockUntil = p.getLong(KEY_EMERGENCY_UNTIL, 0L),
-      strictLockUntil = p.getLong(KEY_STRICT_LOCK_UNTIL, 0L)
+      strictLockUntil = p.getLong(KEY_STRICT_LOCK_UNTIL, 0L),
+      bankModeUntil = p.getLong(KEY_BANK_MODE_UNTIL, 0L)
     )
   }
 
-  fun toMap(config: ShieldConfig): Map<String, Any> = mapOf(
-    KEY_BLOCK_SHORTS to config.blockShorts,
-    KEY_BLOCK_FULL_YT to config.blockFullYoutube,
-    KEY_DAILY_QUOTA to config.dailyQuotaMinutes,
-    KEY_BEDTIME_ENABLED to config.bedtimeEnabled,
-    KEY_BEDTIME_START to config.bedtimeStart,
-    KEY_BEDTIME_END to config.bedtimeEnd,
-    KEY_EMERGENCY_UNTIL to config.emergencyUnlockUntil.toDouble(),
-    KEY_STRICT_LOCK_UNTIL to config.strictLockUntil.toDouble()
-  )
+  fun toMap(context: Context, config: ShieldConfig): Map<String, Any> {
+    val p = prefs(context)
+    return mapOf(
+      KEY_BLOCK_SHORTS to config.blockShorts,
+      KEY_BLOCK_FULL_YT to config.blockFullYoutube,
+      KEY_DAILY_QUOTA to config.dailyQuotaMinutes,
+      KEY_BEDTIME_ENABLED to config.bedtimeEnabled,
+      KEY_BEDTIME_START to config.bedtimeStart,
+      KEY_BEDTIME_END to config.bedtimeEnd,
+      KEY_EMERGENCY_UNTIL to config.emergencyUnlockUntil.toDouble(),
+      KEY_STRICT_LOCK_UNTIL to config.strictLockUntil.toDouble(),
+      KEY_BANK_MODE_UNTIL to config.bankModeUntil.toDouble(),
+      KEY_LAST_BLOCK_REASON to (p.getString(KEY_LAST_BLOCK_REASON, "") ?: ""),
+      KEY_LAST_BLOCK_TIME to p.getLong(KEY_LAST_BLOCK_TIME, 0L).toDouble()
+    )
+  }
+
+  fun recordBlockEvent(context: Context, reason: String) {
+    val clean = reason.trim()
+    if (clean.isEmpty()) return
+    prefs(context).edit()
+      .putString(KEY_LAST_BLOCK_REASON, clean)
+      .putLong(KEY_LAST_BLOCK_TIME, System.currentTimeMillis())
+      .apply()
+  }
 
   fun updateConfig(context: Context, input: Map<String, Any?>): ShieldConfig {
     val existing = loadConfig(context)
@@ -257,6 +282,13 @@ internal object ShieldStore {
     return finalUntil
   }
 
+  fun activateBankMode(context: Context, minutes: Int = 3): Long {
+    val safeMinutes = minutes.coerceIn(1, 15)
+    val until = System.currentTimeMillis() + safeMinutes * 60_000L
+    prefs(context).edit().putLong(KEY_BANK_MODE_UNTIL, until).apply()
+    return until
+  }
+
   fun formatStrictLockEndTime(untilMs: Long): String {
     val endCal = Calendar.getInstance().apply { timeInMillis = untilMs }
     val todayCal = Calendar.getInstance()
@@ -301,7 +333,6 @@ internal object ShieldStore {
     val editor = prefs(context).edit()
     if (level >= 90) {
       editor.putString(KEY_YT_ALERT_90_DATE, today)
-      // Tandai juga 75% agar tidak menembak ulang jika langsung meloncat ke >= 90%.
       editor.putString(KEY_YT_ALERT_75_DATE, today)
     } else {
       editor.putString(KEY_YT_ALERT_75_DATE, today)
@@ -363,6 +394,18 @@ internal object ShieldStore {
     return rawSetting.split(':').any { it.equals(full, ignoreCase = true) || it.equals(short, ignoreCase = true) }
   }
 
+  fun isNotificationListenerEnabled(context: Context): Boolean {
+    val expected = ComponentName(context, JibunFinanceNotificationService::class.java)
+    val raw = Settings.Secure.getString(
+      context.contentResolver,
+      "enabled_notification_listeners"
+    ) ?: return false
+
+    val full = expected.flattenToString()
+    val short = expected.flattenToShortString()
+    return raw.split(':').any { it.equals(full, ignoreCase = true) || it.equals(short, ignoreCase = true) }
+  }
+
   fun getTodayYoutubeMinutes(context: Context): Int {
     if (!isUsageAccessGranted(context)) return 0
     return try {
@@ -379,7 +422,8 @@ internal object ShieldStore {
       val now = System.currentTimeMillis()
       if (now <= startOfDay) return 0
 
-      // Hitung sesi foreground YouTube murni dari UsageEvents jam 00:00:00 waktu lokal hingga sekarang.
+      // Hitung sesi foreground YouTube murni dari UsageEvents jam 00:00:00 waktu lokal hingga sekarang,
+      // serta tutup sesi orphan ketika layar mati, terkunci, atau aplikasi lain masuk foreground.
       val events = usageManager.queryEvents(startOfDay, now) ?: return 0
       val event = UsageEvents.Event()
       val activeClasses = HashSet<String>()
@@ -401,15 +445,53 @@ internal object ShieldStore {
       val stoppedType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         UsageEvents.Event.ACTIVITY_STOPPED
       } else {
-        -1
+        23
+      }
+      val screenNonInteractiveType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        UsageEvents.Event.SCREEN_NON_INTERACTIVE
+      } else {
+        16
+      }
+      val keyguardShownType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        UsageEvents.Event.KEYGUARD_SHOWN
+      } else {
+        17
+      }
+      val deviceShutdownType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        UsageEvents.Event.DEVICE_SHUTDOWN
+      } else {
+        26
+      }
+
+      fun closeOpenSession(endTimestamp: Long) {
+        if (activeClasses.isNotEmpty() && sessionStart > 0L) {
+          totalForegroundMs += (endTimestamp - sessionStart).coerceAtLeast(0L)
+        }
+        activeClasses.clear()
+        sessionStart = -1L
       }
 
       while (events.hasNextEvent()) {
         events.getNextEvent(event)
-        if (event.packageName != YOUTUBE_PACKAGE) continue
+        val type = event.eventType
+
+        if (type == screenNonInteractiveType ||
+          type == keyguardShownType ||
+          type == deviceShutdownType
+        ) {
+          closeOpenSession(event.timeStamp)
+          continue
+        }
+
+        if (event.packageName != YOUTUBE_PACKAGE) {
+          if (type == resumedType) {
+            closeOpenSession(event.timeStamp)
+          }
+          continue
+        }
 
         val className = event.className ?: YOUTUBE_PACKAGE
-        when (event.eventType) {
+        when (type) {
           resumedType -> {
             if (activeClasses.isEmpty()) {
               sessionStart = event.timeStamp
@@ -426,13 +508,141 @@ internal object ShieldStore {
       }
 
       if (activeClasses.isNotEmpty() && sessionStart > 0L) {
-        totalForegroundMs += (now - sessionStart).coerceAtLeast(0L)
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val isInteractive = pm?.isInteractive ?: true
+        val isLocked = km?.isKeyguardLocked ?: false
+        if (isInteractive && !isLocked) {
+          totalForegroundMs += (now - sessionStart).coerceAtLeast(0L)
+        }
       }
 
       (totalForegroundMs / 60_000L).toInt().coerceAtLeast(0)
     } catch (_: Exception) {
       0
     }
+  }
+
+  // --- Antrean Transaksi Keuangan Otomatis (Pending Queue + Deduplikasi 60 detik) ---
+
+  @Synchronized
+  fun isDuplicateFinanceNotification(
+    context: Context,
+    fingerprint: String,
+    windowMs: Long = 60_000L
+  ): Boolean {
+    val now = System.currentTimeMillis()
+    val raw = prefs(context).getString(KEY_RECENT_FINANCE_FP, null)
+    val kept = JSONArray()
+    var found = false
+
+    if (raw != null) {
+      try {
+        val arr = JSONArray(raw)
+        for (i in 0 until arr.length()) {
+          val obj = arr.optJSONObject(i) ?: continue
+          val at = obj.optLong("at", 0L)
+          if (now - at < windowMs) {
+            kept.put(obj)
+            if (obj.optString("fp") == fingerprint) {
+              found = true
+            }
+          }
+        }
+      } catch (_: Exception) {
+        // Abaikan jika JSON lama rusak
+      }
+    }
+
+    if (!found) {
+      kept.put(
+        JSONObject().apply {
+          put("fp", fingerprint)
+          put("at", now)
+        }
+      )
+    }
+
+    prefs(context).edit().putString(KEY_RECENT_FINANCE_FP, kept.toString()).apply()
+    return found
+  }
+
+  @Synchronized
+  fun enqueuePendingTransaction(context: Context, item: JSONObject) {
+    val raw = prefs(context).getString(KEY_PENDING_FINANCE_TX, null)
+    val next = JSONArray()
+    next.put(item)
+
+    if (raw != null) {
+      try {
+        val arr = JSONArray(raw)
+        for (i in 0 until arr.length()) {
+          if (next.length() >= 50) break
+          val obj = arr.optJSONObject(i) ?: continue
+          next.put(obj)
+        }
+      } catch (_: Exception) {
+        // Mulai ulang array jika rusak
+      }
+    }
+
+    prefs(context).edit().putString(KEY_PENDING_FINANCE_TX, next.toString()).apply()
+  }
+
+  fun getPendingTransactions(context: Context): List<Map<String, Any?>> {
+    val raw = prefs(context).getString(KEY_PENDING_FINANCE_TX, null) ?: return emptyList()
+    return try {
+      val arr = JSONArray(raw)
+      val out = mutableListOf<Map<String, Any?>>()
+      for (i in 0 until arr.length()) {
+        val obj = arr.optJSONObject(i) ?: continue
+        val id = obj.optString("id", "").trim()
+        if (id.isEmpty()) continue
+        out.add(
+          mapOf(
+            "id" to id,
+            "sourceApp" to obj.optString("sourceApp", ""),
+            "packageName" to obj.optString("packageName", ""),
+            "txType" to obj.optString("txType", "expense"),
+            "amount" to obj.optDouble("amount", 0.0),
+            "suggestedCategory" to obj.optString("suggestedCategory", "Lainnya"),
+            "note" to obj.optString("note", ""),
+            "title" to obj.optString("title", ""),
+            "detectedAt" to obj.optDouble("detectedAt", 0.0)
+          )
+        )
+      }
+      out
+    } catch (_: Exception) {
+      emptyList()
+    }
+  }
+
+  @Synchronized
+  fun removePendingTransaction(context: Context, id: String): Boolean {
+    val cleanId = id.trim()
+    if (cleanId.isEmpty()) return false
+    val raw = prefs(context).getString(KEY_PENDING_FINANCE_TX, null) ?: return true
+    return try {
+      val arr = JSONArray(raw)
+      val next = JSONArray()
+      for (i in 0 until arr.length()) {
+        val obj = arr.optJSONObject(i) ?: continue
+        if (obj.optString("id") != cleanId) {
+          next.put(obj)
+        }
+      }
+      prefs(context).edit().putString(KEY_PENDING_FINANCE_TX, next.toString()).apply()
+      true
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  @Synchronized
+  fun clearPendingTransactions(context: Context): Boolean {
+    prefs(context).edit().remove(KEY_PENDING_FINANCE_TX).apply()
+    return true
   }
 
   // --- Penyimpanan Brutal Alarm ---
