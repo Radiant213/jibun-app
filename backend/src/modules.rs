@@ -12,7 +12,9 @@ use crate::{
     auth::AuthUser,
     db::AppState,
     gamification,
-    handlers::{internal_error, ApiError},
+    handlers::{
+        self, internal_error, ApiError,
+    },
     models::{
         CalendarRangeQuery, CreateFocusSessionPayload, CreateGoalPayload, CreateNotePayload,
         CreateSchedulePayload, CreateTaskPayload, CreateTransactionPayload, CreateWorkoutPayload,
@@ -365,7 +367,9 @@ pub async fn list_schedules(
 ) -> Result<Json<Vec<ScheduleItem>>, ApiError> {
     let items = sqlx::query_as::<_, ScheduleItem>(
         r#"
-        SELECT id, user_id, title, event_date, start_time, end_time, location_or_note, created_at
+        SELECT
+            id, user_id, title, event_date, start_time, end_time, location_or_note,
+            google_event_id, (google_event_id IS NOT NULL) AS google_synced, created_at
         FROM schedules
         WHERE user_id = $1
           AND ($2::date IS NULL OR event_date >= $2)
@@ -400,11 +404,13 @@ pub async fn create_schedule(
     let end_time = payload.end_time.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     let location_or_note = payload.location_or_note.unwrap_or_default().trim().to_string();
 
-    let item = sqlx::query_as::<_, ScheduleItem>(
+    let mut item = sqlx::query_as::<_, ScheduleItem>(
         r#"
         INSERT INTO schedules (user_id, title, event_date, start_time, end_time, location_or_note)
         VALUES ($1, $2, $3, $4, $5, $6)
-        RETURNING id, user_id, title, event_date, start_time, end_time, location_or_note, created_at
+        RETURNING
+            id, user_id, title, event_date, start_time, end_time, location_or_note,
+            google_event_id, FALSE AS google_synced, created_at
         "#,
     )
     .bind(auth.user_id)
@@ -417,6 +423,37 @@ pub async fn create_schedule(
     .await
     .map_err(internal_error)?;
 
+    if let Some(google_event_id) = handlers::create_google_calendar_event(
+        &state,
+        auth.user_id,
+        &item.title,
+        item.event_date,
+        item.start_time.as_deref(),
+        item.end_time.as_deref(),
+        &item.location_or_note,
+    )
+    .await
+    {
+        if let Ok(synced_item) = sqlx::query_as::<_, ScheduleItem>(
+            r#"
+            UPDATE schedules
+            SET google_event_id = $1
+            WHERE id = $2 AND user_id = $3
+            RETURNING
+                id, user_id, title, event_date, start_time, end_time, location_or_note,
+                google_event_id, TRUE AS google_synced, created_at
+            "#,
+        )
+        .bind(&google_event_id)
+        .bind(item.id)
+        .bind(auth.user_id)
+        .fetch_one(&state.db)
+        .await
+        {
+            item = synced_item;
+        }
+    }
+
     Ok((StatusCode::CREATED, Json(item)))
 }
 
@@ -427,7 +464,13 @@ pub async fn update_schedule(
     Json(payload): Json<UpdateSchedulePayload>,
 ) -> Result<Json<ScheduleItem>, ApiError> {
     let existing = sqlx::query_as::<_, ScheduleItem>(
-        "SELECT id, user_id, title, event_date, start_time, end_time, location_or_note, created_at FROM schedules WHERE id = $1 AND user_id = $2",
+        r#"
+        SELECT
+            id, user_id, title, event_date, start_time, end_time, location_or_note,
+            google_event_id, (google_event_id IS NOT NULL) AS google_synced, created_at
+        FROM schedules
+        WHERE id = $1 AND user_id = $2
+        "#,
     )
     .bind(schedule_id)
     .bind(auth.user_id)
@@ -460,7 +503,9 @@ pub async fn update_schedule(
         UPDATE schedules
         SET title = $1, event_date = $2, start_time = $3, end_time = $4, location_or_note = $5
         WHERE id = $6 AND user_id = $7
-        RETURNING id, user_id, title, event_date, start_time, end_time, location_or_note, created_at
+        RETURNING
+            id, user_id, title, event_date, start_time, end_time, location_or_note,
+            google_event_id, (google_event_id IS NOT NULL) AS google_synced, created_at
         "#,
     )
     .bind(&title)
@@ -474,6 +519,20 @@ pub async fn update_schedule(
     .await
     .map_err(internal_error)?;
 
+    if let Some(ref google_event_id) = updated.google_event_id {
+        handlers::update_google_calendar_event(
+            &state,
+            auth.user_id,
+            google_event_id,
+            &updated.title,
+            updated.event_date,
+            updated.start_time.as_deref(),
+            updated.end_time.as_deref(),
+            &updated.location_or_note,
+        )
+        .await;
+    }
+
     Ok(Json(updated))
 }
 
@@ -482,18 +541,24 @@ pub async fn delete_schedule(
     State(state): State<AppState>,
     Path(schedule_id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
-    let result = sqlx::query("DELETE FROM schedules WHERE id = $1 AND user_id = $2")
-        .bind(schedule_id)
-        .bind(auth.user_id)
-        .execute(&state.db)
-        .await
-        .map_err(internal_error)?;
+    let deleted: Option<(Option<String>,)> = sqlx::query_as(
+        "DELETE FROM schedules WHERE id = $1 AND user_id = $2 RETURNING google_event_id",
+    )
+    .bind(schedule_id)
+    .bind(auth.user_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(internal_error)?;
 
-    if result.rows_affected() == 0 {
+    let Some((google_event_id,)) = deleted else {
         return Err((
             StatusCode::NOT_FOUND,
             Json(json!({ "error": "Jadwal tidak ditemukan" })),
         ));
+    };
+
+    if let Some(gid) = google_event_id {
+        handlers::delete_google_calendar_event(&state, auth.user_id, &gid).await;
     }
 
     Ok(StatusCode::NO_CONTENT)

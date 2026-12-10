@@ -4,6 +4,7 @@ import {
   Award, CalendarClock, CalendarDays, Check, CheckCircle2, ExternalLink, Flame, ListTodo,
   MapPin, Plus, RefreshCw, Snowflake, Sparkles, Target as TargetIcon, Timer, Trash2, Wallet, Zap,
 } from "lucide-react";
+import CustomSelect from "../components/CustomSelect";
 import HealthQuickCard from "../components/HealthQuickCard";
 import HomeResetCard from "../components/HomeResetCard";
 import ProtocolCard from "../components/ProtocolCard";
@@ -212,16 +213,13 @@ export default function DashboardPage() {
               value={habitForm.title}
               onChange={(e) => setHabitForm({ ...habitForm, title: e.target.value })}
             />
-            <select
-              className="input sm:col-span-2"
-              aria-label="Kategori habit"
+            <CustomSelect
+              className="sm:col-span-2"
+              ariaLabel="Kategori habit"
               value={habitForm.category}
-              onChange={(e) => setHabitForm({ ...habitForm, category: e.target.value })}
-            >
-              {HABIT_CATEGORIES.map((c) => (
-                <option key={c} value={c}>{c}</option>
-              ))}
-            </select>
+              options={HABIT_CATEGORIES}
+              onChange={(val) => setHabitForm({ ...habitForm, category: val })}
+            />
             <button
               type="submit"
               className="btn btn-primary sm:col-span-1"

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   Activity, Dumbbell, Flame, Footprints, HeartPulse, Moon, Plus, Smile, Trash2, Tv,
 } from "lucide-react";
+import CustomSelect from "../components/CustomSelect";
 import { Empty, PageHeader } from "../components/ui";
 import {
   createWorkout, deleteWorkout, fetchHealthSummary, fetchWorkouts, upsertHealthCheckin,
@@ -243,15 +244,21 @@ export default function HealthPage() {
                 </div>
                 <div>
                   <label htmlFor="h-mood" className="label">Mood (1–5)</label>
-                  <select id="h-mood" className="input" value={hForm.mood_score} onChange={(e) => setHForm({ ...hForm, mood_score: e.target.value })}>
-                    {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}
-                  </select>
+                  <CustomSelect
+                    id="h-mood"
+                    value={hForm.mood_score}
+                    options={["1", "2", "3", "4", "5"]}
+                    onChange={(val) => setHForm({ ...hForm, mood_score: val })}
+                  />
                 </div>
                 <div>
                   <label htmlFor="h-energy" className="label">Energi (1–5)</label>
-                  <select id="h-energy" className="input" value={hForm.energy_score} onChange={(e) => setHForm({ ...hForm, energy_score: e.target.value })}>
-                    {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n}</option>)}
-                  </select>
+                  <CustomSelect
+                    id="h-energy"
+                    value={hForm.energy_score}
+                    options={["1", "2", "3", "4", "5"]}
+                    onChange={(val) => setHForm({ ...hForm, energy_score: val })}
+                  />
                 </div>
               </div>
 

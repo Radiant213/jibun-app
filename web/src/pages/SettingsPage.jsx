@@ -94,7 +94,7 @@ export default function SettingsPage() {
 
   const googleReconnect = useGoogleLogin({
     flow: "auth-code",
-    scope: "openid email profile https://www.googleapis.com/auth/calendar.readonly",
+    scope: "openid email profile https://www.googleapis.com/auth/calendar.events",
     onSuccess: async (codeResponse) => {
       setMsg(null);
       try {

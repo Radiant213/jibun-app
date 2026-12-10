@@ -64,7 +64,7 @@ export default function CalendarPage() {
 
   const googleConnect = useGoogleLogin({
     flow: "auth-code",
-    scope: "openid email profile https://www.googleapis.com/auth/calendar.readonly",
+    scope: "openid email profile https://www.googleapis.com/auth/calendar.events",
     onSuccess: async (codeResponse) => {
       setConnecting(true);
       setCalError("");
@@ -164,16 +164,26 @@ export default function CalendarPage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {user?.google_connected ? (
-            <button
-              type="button"
-              onClick={loadMonthData}
-              disabled={calLoading}
-              className="btn btn-ghost text-xs"
-            >
-              <RefreshCw size={14} className={calLoading ? "animate-spin" : ""} /> Sinkronkan
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => googleConnect()}
+                disabled={connecting}
+                className="btn btn-ghost text-xs"
+              >
+                {connecting ? "Menghubungkan..." : "Hubungkan Ulang Google (Izin 2 Arah)"}
+              </button>
+              <button
+                type="button"
+                onClick={loadMonthData}
+                disabled={calLoading}
+                className="btn btn-primary text-xs"
+              >
+                <RefreshCw size={14} className={calLoading ? "animate-spin" : ""} /> Sinkronkan
+              </button>
+            </>
           ) : (
             <button
               type="button"
@@ -271,10 +281,16 @@ export default function CalendarPage() {
                             "rounded-full px-2 py-0.5 text-[10px] font-semibold",
                             ev.source === "google"
                               ? "bg-sky/15 text-sky"
-                              : "bg-brand/15 text-brand dark:text-coral",
+                              : ev.google_synced
+                                ? "bg-leaf/15 text-leaf"
+                                : "bg-brand/15 text-brand dark:text-coral",
                           )}
                         >
-                          {ev.source === "google" ? "Google" : "Lokal"}
+                          {ev.source === "google"
+                            ? "Google"
+                            : ev.google_synced
+                              ? "Tersinkron Google"
+                              : "Lokal"}
                         </span>
                         {ev.start_time && (
                           <span className="font-display text-xs font-bold tabular-nums text-muted">

@@ -129,6 +129,7 @@ pub struct UnifiedCalendarEvent {
     pub end: String,
     pub location_or_note: Option<String>,
     pub html_link: Option<String>,
+    pub google_synced: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -395,6 +396,8 @@ pub struct ScheduleItem {
     pub start_time: Option<String>,
     pub end_time: Option<String>,
     pub location_or_note: String,
+    pub google_event_id: Option<String>,
+    pub google_synced: bool,
     pub created_at: DateTime<Utc>,
 }
 

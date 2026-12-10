@@ -81,12 +81,23 @@
   .input {
     @apply w-full rounded-xl border border-line bg-surface/90 px-3 py-2 text-sm text-ink shadow-inner outline-none transition-all placeholder:text-muted/60 focus:border-[#F4845F] focus:bg-surface focus:ring-2 focus:ring-[#F4845F]/20;
   }
-  select.input {
-    @apply cursor-pointer appearance-none pr-9;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23F0544F' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-    background-repeat: no-repeat;
-    background-position: right 0.7rem center;
-    background-size: 1rem;
+  input[type="date"],
+  input[type="time"] {
+    color-scheme: light;
+    accent-color: #F0544F;
+  }
+  .dark input[type="date"],
+  .dark input[type="time"] {
+    color-scheme: dark;
+  }
+  input[type="date"]::-webkit-calendar-picker-indicator,
+  input[type="time"]::-webkit-calendar-picker-indicator {
+    cursor: pointer;
+    opacity: 0.78;
+  }
+  input[type="date"]::-webkit-calendar-picker-indicator:hover,
+  input[type="time"]::-webkit-calendar-picker-indicator:hover {
+    opacity: 1;
   }
   input[type="checkbox"] {
     @apply h-4 w-4 shrink-0 cursor-pointer appearance-none rounded-md border border-line bg-surface align-middle transition-all checked:border-transparent focus-visible:ring-2 focus-visible:ring-[#F4845F]/30;

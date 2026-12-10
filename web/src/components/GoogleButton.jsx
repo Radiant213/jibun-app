@@ -11,7 +11,7 @@ export default function GoogleButton({ label = "Lanjutkan dengan Google", onErro
 
   const login = useGoogleLogin({
     flow: "auth-code",
-    scope: "openid email profile https://www.googleapis.com/auth/calendar.readonly",
+    scope: "openid email profile https://www.googleapis.com/auth/calendar.events",
     onSuccess: async (codeResponse) => {
       setLoading(true);
       onError?.("");

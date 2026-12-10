@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Award, CheckCircle2, Flame, Plus, RotateCcw, Shield, Timer, Trash2, Zap } from "lucide-react";
+import CustomSelect from "../components/CustomSelect";
 import { Empty, PageHeader } from "../components/ui";
 import {
   createFocusShield, deleteFocusShield, fetchFocusShield, logFocusUrge, resetFocusShield,
@@ -290,16 +291,13 @@ export default function FocusShieldPage() {
                   {data.trackers.length > 0 && (
                     <div>
                       <label htmlFor="fs-select" className="label">Tracker terkait (jika perlu reset)</label>
-                      <select
+                      <CustomSelect
                         id="fs-select"
-                        className="input text-xs"
+                        buttonClassName="text-xs"
                         value={selectedTrackerId}
-                        onChange={(e) => setSelectedTrackerId(e.target.value)}
-                      >
-                        {data.trackers.map((t) => (
-                          <option key={t.id} value={t.id}>{t.label}</option>
-                        ))}
-                      </select>
+                        options={data.trackers.map((t) => ({ value: t.id, label: t.label }))}
+                        onChange={setSelectedTrackerId}
+                      />
                     </div>
                   )}
 

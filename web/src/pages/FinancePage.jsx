@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, Trash2 } from "lucide-react";
+import CustomSelect from "../components/CustomSelect";
 import { Empty, PageHeader } from "../components/ui";
 import { createTransaction, deleteTransaction, fetchTransactions } from "../lib/api";
 import { MONTHS, cn, rupiah } from "../lib/utils";
@@ -135,9 +136,12 @@ export default function FinancePage() {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label htmlFor="f-cat" className="label">Kategori</label>
-                <select id="f-cat" className="input" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
-                  {cats.map((c) => <option key={c}>{c}</option>)}
-                </select>
+                <CustomSelect
+                  id="f-cat"
+                  value={form.category}
+                  options={cats}
+                  onChange={(val) => setForm({ ...form, category: val })}
+                />
               </div>
               <div>
                 <label htmlFor="f-date" className="label">Tanggal</label>

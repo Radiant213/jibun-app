@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use argon2::password_hash::rand_core::{OsRng, RngCore};
 use axum::{
     extract::{Path, Query, State},
@@ -5,7 +7,7 @@ use axum::{
     response::IntoResponse,
     Json,
 };
-use chrono::{Duration, FixedOffset, NaiveDate, Utc};
+use chrono::{Duration, FixedOffset, NaiveDate, NaiveTime, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -163,12 +165,10 @@ async fn exchange_google_code_with_redirect(
     Ok((google_tokens, info))
 }
 
-async fn fetch_google_calendar_range(
+pub async fn get_google_access_token(
     state: &AppState,
     user_id: Uuid,
-    start_date: NaiveDate,
-    end_date: NaiveDate,
-) -> Result<(bool, Vec<GoogleCalendarItem>), ApiError> {
+) -> Result<Option<String>, ApiError> {
     let refresh_token: Option<String> =
         sqlx::query_scalar("SELECT google_refresh_token FROM users WHERE id = $1")
             .bind(user_id)
@@ -178,11 +178,11 @@ async fn fetch_google_calendar_range(
             .flatten();
 
     let Some(refresh_token) = refresh_token else {
-        return Ok((false, vec![]));
+        return Ok(None);
     };
 
     if state.google_client_id.is_empty() || state.google_client_secret.is_empty() {
-        return Ok((false, vec![]));
+        return Ok(None);
     }
 
     let token_res = state
@@ -199,10 +199,173 @@ async fn fetch_google_calendar_range(
         .map_err(internal_error)?;
 
     if !token_res.status().is_success() {
-        return Ok((false, vec![]));
+        return Ok(None);
     }
 
     let tokens: GoogleTokenResponse = token_res.json().await.map_err(internal_error)?;
+    Ok(Some(tokens.access_token))
+}
+
+fn parse_schedule_time(raw: Option<&str>) -> Option<NaiveTime> {
+    let clean = raw?.trim();
+    if clean.is_empty() {
+        return None;
+    }
+    NaiveTime::parse_from_str(clean, "%H:%M")
+        .or_else(|_| NaiveTime::parse_from_str(clean, "%H:%M:%S"))
+        .ok()
+}
+
+fn build_google_event_payload(
+    title: &str,
+    event_date: NaiveDate,
+    start_time: Option<&str>,
+    end_time: Option<&str>,
+    location_or_note: &str,
+) -> Value {
+    let (start_obj, end_obj) = match parse_schedule_time(start_time) {
+        Some(st) => {
+            let start_dt = event_date.and_time(st);
+            let end_dt = match parse_schedule_time(end_time) {
+                Some(et) if et > st => event_date.and_time(et),
+                Some(et) => (event_date + Duration::days(1)).and_time(et),
+                None => start_dt + Duration::hours(1),
+            };
+            (
+                json!({
+                    "dateTime": format!("{}+07:00", start_dt.format("%Y-%m-%dT%H:%M:%S")),
+                    "timeZone": "Asia/Jakarta"
+                }),
+                json!({
+                    "dateTime": format!("{}+07:00", end_dt.format("%Y-%m-%dT%H:%M:%S")),
+                    "timeZone": "Asia/Jakarta"
+                }),
+            )
+        }
+        None => {
+            // Event all-day di Google Calendar menggunakan end.date bersifat eksklusif (+1 hari).
+            let next_day = event_date + Duration::days(1);
+            (
+                json!({ "date": event_date.format("%Y-%m-%d").to_string() }),
+                json!({ "date": next_day.format("%Y-%m-%d").to_string() }),
+            )
+        }
+    };
+
+    json!({
+        "summary": title,
+        "description": location_or_note,
+        "start": start_obj,
+        "end": end_obj,
+    })
+}
+
+pub async fn create_google_calendar_event(
+    state: &AppState,
+    user_id: Uuid,
+    title: &str,
+    event_date: NaiveDate,
+    start_time: Option<&str>,
+    end_time: Option<&str>,
+    location_or_note: &str,
+) -> Option<String> {
+    let Ok(Some(access_token)) = get_google_access_token(state, user_id).await else {
+        return None;
+    };
+
+    let body = build_google_event_payload(title, event_date, start_time, end_time, location_or_note);
+    let Ok(resp) = state
+        .http
+        .post("https://www.googleapis.com/calendar/v3/calendars/primary/events")
+        .bearer_auth(&access_token)
+        .json(&body)
+        .send()
+        .await
+    else {
+        eprintln!("Warning: gagal menghubungi Google Calendar API saat membuat event");
+        return None;
+    };
+
+    if !resp.status().is_success() {
+        eprintln!(
+            "Warning: Google Calendar create event ditolak (status {})",
+            resp.status()
+        );
+        return None;
+    }
+
+    resp.json::<Value>()
+        .await
+        .ok()
+        .and_then(|v| v.get("id").and_then(|id| id.as_str()).map(str::to_string))
+}
+
+pub async fn update_google_calendar_event(
+    state: &AppState,
+    user_id: Uuid,
+    event_id: &str,
+    title: &str,
+    event_date: NaiveDate,
+    start_time: Option<&str>,
+    end_time: Option<&str>,
+    location_or_note: &str,
+) {
+    let Ok(Some(access_token)) = get_google_access_token(state, user_id).await else {
+        return;
+    };
+
+    let body = build_google_event_payload(title, event_date, start_time, end_time, location_or_note);
+    let url = format!(
+        "https://www.googleapis.com/calendar/v3/calendars/primary/events/{}",
+        event_id
+    );
+    if let Ok(resp) = state
+        .http
+        .patch(&url)
+        .bearer_auth(&access_token)
+        .json(&body)
+        .send()
+        .await
+    {
+        if !resp.status().is_success() {
+            eprintln!(
+                "Warning: Google Calendar update event {} gagal (status {})",
+                event_id,
+                resp.status()
+            );
+        }
+    }
+}
+
+pub async fn delete_google_calendar_event(state: &AppState, user_id: Uuid, event_id: &str) {
+    let Ok(Some(access_token)) = get_google_access_token(state, user_id).await else {
+        return;
+    };
+
+    let url = format!(
+        "https://www.googleapis.com/calendar/v3/calendars/primary/events/{}",
+        event_id
+    );
+    if let Ok(resp) = state.http.delete(&url).bearer_auth(&access_token).send().await {
+        if !resp.status().is_success() && resp.status() != StatusCode::NOT_FOUND {
+            eprintln!(
+                "Warning: Google Calendar delete event {} gagal (status {})",
+                event_id,
+                resp.status()
+            );
+        }
+    }
+}
+
+async fn fetch_google_calendar_range(
+    state: &AppState,
+    user_id: Uuid,
+    start_date: NaiveDate,
+    end_date: NaiveDate,
+) -> Result<(bool, Vec<GoogleCalendarItem>), ApiError> {
+    let Some(access_token) = get_google_access_token(state, user_id).await? else {
+        return Ok((false, vec![]));
+    };
 
     let wib = FixedOffset::east_opt(7 * 3600).unwrap();
     let time_min = start_date
@@ -221,7 +384,7 @@ async fn fetch_google_calendar_range(
     let cal_res = state
         .http
         .get("https://www.googleapis.com/calendar/v3/calendars/primary/events")
-        .bearer_auth(&tokens.access_token)
+        .bearer_auth(&access_token)
         .query(&[
             ("timeMin", time_min.as_str()),
             ("timeMax", time_max.as_str()),
@@ -488,7 +651,7 @@ pub async fn google_mobile_start(State(state): State<AppState>) -> impl IntoResp
             ("response_type", "code"),
             (
                 "scope",
-                "openid email profile https://www.googleapis.com/auth/calendar.readonly",
+                "openid email profile https://www.googleapis.com/auth/calendar.events",
             ),
             ("access_type", "offline"),
             ("prompt", "consent"),
@@ -886,7 +1049,9 @@ pub async fn calendar_events(
 
     let local_schedules = sqlx::query_as::<_, ScheduleItem>(
         r#"
-        SELECT id, user_id, title, event_date, start_time, end_time, location_or_note, created_at
+        SELECT
+            id, user_id, title, event_date, start_time, end_time, location_or_note,
+            google_event_id, (google_event_id IS NOT NULL) AS google_synced, created_at
         FROM schedules
         WHERE user_id = $1 AND event_date >= $2 AND event_date <= $3
         ORDER BY event_date ASC, start_time ASC NULLS LAST
@@ -898,6 +1063,11 @@ pub async fn calendar_events(
     .fetch_all(&state.db)
     .await
     .map_err(internal_error)?;
+
+    let synced_google_ids: HashSet<String> = local_schedules
+        .iter()
+        .filter_map(|s| s.google_event_id.clone())
+        .collect();
 
     let mut events: Vec<UnifiedCalendarEvent> = local_schedules
         .into_iter()
@@ -925,6 +1095,7 @@ pub async fn calendar_events(
                     Some(s.location_or_note)
                 },
                 html_link: None,
+                google_synced: s.google_synced,
             }
         })
         .collect();
@@ -933,6 +1104,10 @@ pub async fn calendar_events(
         fetch_google_calendar_range(&state, auth.user_id, start_date, end_date).await?;
 
     for item in google_items {
+        let gid = item.id.unwrap_or_default();
+        if !gid.is_empty() && synced_google_ids.contains(&gid) {
+            continue;
+        }
         let start = item
             .start
             .and_then(|s| s.date_time.or(s.date))
@@ -949,7 +1124,7 @@ pub async fn calendar_events(
         let end_time = end.get(11..16).map(|t| t.to_string());
 
         events.push(UnifiedCalendarEvent {
-            id: item.id.unwrap_or_default(),
+            id: gid,
             source: "google".to_string(),
             title: item.summary.unwrap_or_else(|| "(Tanpa judul)".to_string()),
             date,
@@ -959,6 +1134,7 @@ pub async fn calendar_events(
             end,
             location_or_note: item.location,
             html_link: item.html_link,
+            google_synced: true,
         });
     }
 

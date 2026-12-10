@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BookOpen, CheckCircle2, Pause, Play, RotateCcw, Timer, Trash2 } from "lucide-react";
+import CustomSelect from "../components/CustomSelect";
 import { Empty, PageHeader } from "../components/ui";
 import { createFocusSession, deleteFocusSession, fetchFocusSessions } from "../lib/api";
 import { useAuth } from "../lib/AuthContext";
@@ -200,9 +201,12 @@ export default function FocusPage() {
           <div className="space-y-2 border-t border-line pt-3">
             <div>
               <label htmlFor="f-cat" className="label">{showSnbt ? "Subtes / Materi SNBT" : "Kategori"}</label>
-              <select id="f-cat" className="input" value={category} onChange={(e) => setCategory(e.target.value)}>
-                {categories.map((c) => <option key={c}>{c}</option>)}
-              </select>
+              <CustomSelect
+                id="f-cat"
+                value={category}
+                options={categories}
+                onChange={setCategory}
+              />
             </div>
             <div>
               <label htmlFor="f-topic" className="label">Topik sesi (opsional)</label>

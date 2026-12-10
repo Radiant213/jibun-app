@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
+import CustomSelect from "../components/CustomSelect";
 import { Empty, PageHeader } from "../components/ui";
 import { createTask, deleteTask, fetchTasks, updateTask } from "../lib/api";
 import { useAuth } from "../lib/AuthContext";
@@ -96,9 +97,12 @@ export default function TasksPage() {
         </div>
         <div className="md:col-span-1">
           <label htmlFor="t-prio" className="label">Prioritas</label>
-          <select id="t-prio" className="input" value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })}>
-            {PRIORITIES.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
-          </select>
+          <CustomSelect
+            id="t-prio"
+            value={form.priority}
+            options={PRIORITIES.map((p) => ({ value: p.key, label: p.label }))}
+            onChange={(val) => setForm({ ...form, priority: val })}
+          />
         </div>
         <div className="md:col-span-2">
           <label htmlFor="t-dl" className="label">Deadline (opsional)</label>
