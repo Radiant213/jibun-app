@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import GradientButton from "./GradientButton";
+import SurfaceCard from "./SurfaceCard";
 import {
   checkHealthConnectState,
   connectHealthConnect,
@@ -9,7 +11,7 @@ import {
   syncHealthConnectNow,
 } from "../lib/healthSync";
 import { useTheme } from "../lib/ThemeContext";
-import { RADII } from "../theme";
+import { FONTS, RADII } from "../theme";
 
 function formatSyncTime(iso) {
   if (!iso) return "Belum pernah sinkronisasi";
@@ -80,12 +82,7 @@ export default function HealthConnectCard({ onSynced, refreshKey = 0 }) {
   }
 
   return (
-    <View
-      style={[
-        styles.card,
-        { backgroundColor: colors.card, borderColor: colors.border },
-      ]}
-    >
+    <SurfaceCard>
       <View style={styles.headerRow}>
         <View style={styles.titleWrap}>
           <Ionicons name="fitness-outline" size={20} color={colors.coral} />
@@ -150,34 +147,21 @@ export default function HealthConnectCard({ onSynced, refreshKey = 0 }) {
       </View>
 
       <View style={styles.actionsRow}>
-        <Pressable
-          onPress={handleConnectAndSync}
-          disabled={syncing}
-          style={({ pressed }) => [
-            styles.primaryBtn,
-            {
-              backgroundColor: colors.brand,
-              opacity: pressed || syncing ? 0.8 : 1,
-            },
-          ]}
-        >
-          {syncing ? (
-            <ActivityIndicator size="small" color="#FFFFFF" />
-          ) : (
-            <Ionicons
-              name={hcState.connected ? "sync-outline" : "link-outline"}
-              size={16}
-              color="#FFFFFF"
-            />
-          )}
-          <Text style={styles.primaryBtnText}>
-            {syncing
-              ? "Menyinkronkan..."
-              : hcState.connected
-                ? "Sinkronkan Sekarang"
-                : "Hubungkan Health Connect"}
-          </Text>
-        </Pressable>
+        <View style={{ flex: 1 }}>
+          <GradientButton
+            small
+            title={
+              syncing
+                ? "Menyinkronkan..."
+                : hcState.connected
+                  ? "Sinkronkan Sekarang"
+                  : "Hubungkan Health Connect"
+            }
+            icon={hcState.connected ? "sync-outline" : "link-outline"}
+            loading={syncing}
+            onPress={handleConnectAndSync}
+          />
+        </View>
 
         {hcState.available && (
           <Pressable
@@ -195,7 +179,7 @@ export default function HealthConnectCard({ onSynced, refreshKey = 0 }) {
           </Pressable>
         )}
       </View>
-    </View>
+    </SurfaceCard>
   );
 }
 
@@ -233,10 +217,10 @@ const styles = StyleSheet.create({
     gap: 10,
     flex: 1,
   },
-  title: { fontSize: 15, fontWeight: "700" },
-  sub: { fontSize: 11, marginTop: 2 },
+  title: { fontFamily: FONTS.bold, fontSize: 15 },
+  sub: { fontFamily: FONTS.regular, fontSize: 11, marginTop: 2 },
   badge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: RADII.pill },
-  badgeText: { fontSize: 11, fontWeight: "700" },
+  badgeText: { fontFamily: FONTS.bold, fontSize: 11 },
   metricsGrid: { flexDirection: "row", gap: 8 },
   metricBox: {
     flex: 1,
@@ -247,23 +231,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 2,
   },
-  metricValue: { fontSize: 13, fontWeight: "800" },
-  metricLabel: { fontSize: 10 },
+  metricValue: { fontFamily: FONTS.extrabold, fontSize: 13 },
+  metricLabel: { fontFamily: FONTS.medium, fontSize: 10 },
   actionsRow: { flexDirection: "row", gap: 8 },
-  primaryBtn: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 7,
-    borderRadius: RADII.md,
-    paddingVertical: 11,
-  },
-  primaryBtnText: { color: "#FFFFFF", fontSize: 13, fontWeight: "700" },
   iconBtn: {
     width: 42,
     borderWidth: 1,
-    borderRadius: RADII.md,
+    borderRadius: RADII.sm,
     alignItems: "center",
     justifyContent: "center",
   },

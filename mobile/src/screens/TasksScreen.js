@@ -1,8 +1,7 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  Modal,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -12,43 +11,63 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { LinearGradient } from "expo-linear-gradient";
+import * as Haptics from "expo-haptics";
 import { Ionicons } from "@expo/vector-icons";
+import CustomBottomSheet from "../components/CustomBottomSheet";
+import CustomPickerModal, { PickerField } from "../components/CustomPickerModal";
+import GradientButton from "../components/GradientButton";
+import SurfaceCard from "../components/SurfaceCard";
 import { createTask, deleteTask, fetchTasks, updateTask } from "../lib/api";
 import { useAuth } from "../lib/AuthContext";
+import { addDaysDateStr, formatShortDate, toLocalDateStr } from "../lib/format";
 import { useTheme } from "../lib/ThemeContext";
-import { RADII } from "../theme";
+import { FONTS, RADII, SUNSET_GRADIENT } from "../theme";
 
-const PRIORITIES = [
-  { key: "high", label: "Tinggi" },
-  { key: "medium", label: "Sedang" },
-  { key: "low", label: "Rendah" },
+const PRIORITY_OPTIONS = [
+  { label: "Tinggi", value: "high", subtitle: "Prioritas mendesak", dotColor: "#F0544F" },
+  { label: "Sedang", value: "medium", subtitle: "Tugas reguler", dotColor: "#FFB703" },
+  { label: "Rendah", value: "low", subtitle: "Bisa menyusul", dotColor: "#10B981" },
+];
+
+const FILTERS = [
+  { key: "active", label: "Aktif" },
+  { key: "completed", label: "Selesai" },
+  { key: "all", label: "Semua" },
 ];
 
 export default function TasksScreen() {
   const { colors } = useTheme();
   const { refreshUser } = useAuth();
+
   const [tasks, setTasks] = useState([]);
-  const [filter, setFilter] = useState("active"); // all | active | done
+  const [filter, setFilter] = useState("active");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [xpBanner, setXpBanner] = useState("");
   const [error, setError] = useState("");
 
-  const [modalOpen, setModalOpen] = useState(false);
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [dueDate, setDueDate] = useState("");
+  // Bottom sheet state tambah / ubah tugas
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [editingTask, setEditingTask] = useState(null);
+  const [titleInput, setTitleInput] = useState("");
+  const [descInput, setDescInput] = useState("");
   const [priority, setPriority] = useState("medium");
+  const [dueDateInput, setDueDateInput] = useState("");
+  const [pickerVisible, setPickerVisible] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const load = useCallback(async (isRefresh = false) => {
+  const todayStr = useMemo(() => toLocalDateStr(), []);
+
+  const loadTasks = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
     setError("");
     try {
-      const data = await fetchTasks();
-      setTasks(Array.isArray(data) ? data : []);
+      const list = await fetchTasks();
+      setTasks(Array.isArray(list) ? list : []);
     } catch (err) {
-      setError(err.message || "Gagal memuat tugas.");
+      setError(err.message || "Gagal memuat daftar tugas.");
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -56,120 +75,186 @@ export default function TasksScreen() {
   }, []);
 
   useEffect(() => {
-    load(false);
-  }, [load]);
+    loadTasks(false);
+  }, [loadTasks]);
 
-  const handleToggle = async (task) => {
-    try {
-      const updated = await updateTask(task.id, { is_completed: !task.is_completed });
-      setTasks((prev) => prev.map((t) => (t.id === task.id ? updated : t)));
-      await refreshUser();
-    } catch (err) {
-      setError(err.message || "Gagal memperbarui tugas.");
-    }
+  const openCreateSheet = () => {
+    setEditingTask(null);
+    setTitleInput("");
+    setDescInput("");
+    setPriority("medium");
+    setDueDateInput("");
+    setSheetOpen(true);
   };
 
-  const handleCreate = async () => {
-    if (!title.trim()) return;
+  const openEditSheet = (task) => {
+    setEditingTask(task);
+    setTitleInput(task.title || "");
+    setDescInput(task.description || "");
+    setPriority(task.priority || "medium");
+    setDueDateInput(task.due_date || "");
+    setSheetOpen(true);
+  };
+
+  const handleSaveTask = async () => {
+    const cleanTitle = titleInput.trim();
+    const cleanDue = dueDateInput.trim();
+    if (!cleanTitle) {
+      Alert.alert("Judul Kosong", "Masukkan judul tugas terlebih dahulu.");
+      return;
+    }
+    if (cleanDue && !/^\d{4}-\d{2}-\d{2}$/.test(cleanDue)) {
+      Alert.alert("Tanggal Tidak Valid", "Gunakan format YYYY-MM-DD atau kosongkan.");
+      return;
+    }
+
     setSaving(true);
     try {
-      await createTask({
-        title: title.trim(),
-        description: description.trim(),
-        due_date: dueDate.trim() || null,
-        priority,
-      });
-      setTitle("");
-      setDescription("");
-      setDueDate("");
-      setPriority("medium");
-      setModalOpen(false);
-      await load(true);
+      if (editingTask) {
+        const updated = await updateTask(editingTask.id, {
+          title: cleanTitle,
+          description: descInput.trim(),
+          priority,
+          due_date: cleanDue || null,
+          clear_due_date: !cleanDue,
+        });
+        setTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+      } else {
+        const created = await createTask({
+          title: cleanTitle,
+          description: descInput.trim(),
+          priority,
+          due_date: cleanDue || null,
+        });
+        setTasks((prev) => [created, ...prev]);
+      }
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      setSheetOpen(false);
     } catch (err) {
-      Alert.alert("Gagal", err.message || "Format tanggal deadline harus YYYY-MM-DD.");
+      Alert.alert("Gagal Menyimpan", err.message || "Coba lagi.");
     } finally {
       setSaving(false);
     }
   };
 
-  const confirmDelete = (task) => {
-    Alert.alert("Hapus Tugas?", `Hapus "${task.title}"?`, [
+  const handleToggle = async (item) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    try {
+      const updated = await updateTask(item.id, { is_completed: !item.is_completed });
+      setTasks((prev) => prev.map((t) => (t.id === item.id ? updated : t)));
+      if (updated.is_completed) {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        setXpBanner("+10 XP • Tugas selesai!");
+        setTimeout(() => setXpBanner(""), 2200);
+      }
+      await refreshUser();
+    } catch (err) {
+      Alert.alert("Gagal", err.message || "Tidak dapat memperbarui tugas.");
+    }
+  };
+
+  const handleDelete = (item) => {
+    Alert.alert("Hapus Tugas", `Yakin ingin menghapus "${item.title}"?`, [
       { text: "Batal", style: "cancel" },
       {
         text: "Hapus",
         style: "destructive",
         onPress: async () => {
           try {
-            await deleteTask(task.id);
-            setTasks((prev) => prev.filter((t) => t.id !== task.id));
+            await deleteTask(item.id);
+            setTasks((prev) => prev.filter((t) => t.id !== item.id));
           } catch (err) {
-            Alert.alert("Error", err.message || "Gagal menghapus tugas.");
+            Alert.alert("Gagal", err.message || "Tidak dapat menghapus tugas.");
           }
         },
       },
     ]);
   };
 
-  const filtered = tasks.filter((t) => {
-    if (filter === "active") return !t.is_completed;
-    if (filter === "done") return t.is_completed;
-    return true;
-  });
+  const filteredTasks = useMemo(() => {
+    if (filter === "active") return tasks.filter((t) => !t.is_completed);
+    if (filter === "completed") return tasks.filter((t) => t.is_completed);
+    return tasks;
+  }, [tasks, filter]);
+
+  const counts = useMemo(
+    () => ({
+      active: tasks.filter((t) => !t.is_completed).length,
+      completed: tasks.filter((t) => t.is_completed).length,
+      all: tasks.length,
+    }),
+    [tasks]
+  );
+
+  const priorityMeta = (p) =>
+    PRIORITY_OPTIONS.find((opt) => opt.value === p) || PRIORITY_OPTIONS[1];
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.bg }]} edges={["top"]}>
-      <View style={styles.header}>
-        <View>
-          <Text style={[styles.title, { color: colors.text }]}>Tugas</Text>
-          <Text style={[styles.subtitle, { color: colors.textMuted }]}>Selesaikan tugas (+10 XP)</Text>
-        </View>
-        <Pressable
-          onPress={() => setModalOpen(true)}
-          style={[styles.addBtn, { backgroundColor: colors.brand }]}
-        >
-          <Ionicons name="add" size={18} color="#FFFFFF" />
-          <Text style={styles.addBtnText}>Tugas</Text>
-        </Pressable>
-      </View>
-
-      <View style={styles.filterRow}>
-        {[
-          { key: "active", label: "Aktif" },
-          { key: "done", label: "Selesai" },
-          { key: "all", label: "Semua" },
-        ].map((f) => {
-          const active = filter === f.key;
-          return (
-            <Pressable
-              key={f.key}
-              onPress={() => setFilter(f.key)}
-              style={[
-                styles.filterChip,
-                {
-                  backgroundColor: active ? colors.brand : colors.card,
-                  borderColor: active ? colors.brand : colors.border,
-                },
-              ]}
-            >
-              <Text style={{ fontSize: 12, fontWeight: "700", color: active ? "#FFFFFF" : colors.text }}>
-                {f.label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
-
       <ScrollView
         contentContainerStyle={styles.container}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
-            onRefresh={() => load(true)}
+            onRefresh={() => loadTasks(true)}
             tintColor={colors.brand}
-            colors={[colors.brand]}
           />
         }
       >
+        <View style={styles.headerRow}>
+          <View>
+            <Text style={[styles.title, { color: colors.text }]}>Daftar Tugas</Text>
+            <Text style={[styles.subtitle, { color: colors.textMuted }]}>
+              Selesaikan tugas untuk +10 XP per item
+            </Text>
+          </View>
+          <GradientButton small title="Tambah" icon="add" onPress={openCreateSheet} />
+        </View>
+
+        {!!xpBanner && (
+          <LinearGradient
+            colors={SUNSET_GRADIENT}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 0 }}
+            style={styles.xpToast}
+          >
+            <Ionicons name="sparkles" size={16} color="#FFFFFF" />
+            <Text style={styles.xpToastText}>{xpBanner}</Text>
+          </LinearGradient>
+        )}
+
+        {/* Filter Chips */}
+        <View style={styles.filterRow}>
+          {FILTERS.map((f) => {
+            const active = filter === f.key;
+            return (
+              <Pressable
+                key={f.key}
+                onPress={() => {
+                  Haptics.selectionAsync().catch(() => {});
+                  setFilter(f.key);
+                }}
+                style={[
+                  styles.filterChip,
+                  {
+                    backgroundColor: active ? `${colors.brand}22` : colors.card,
+                    borderColor: active ? colors.brand : colors.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.filterLabel,
+                    { color: active ? colors.brand : colors.textMuted },
+                  ]}
+                >
+                  {f.label} ({counts[f.key]})
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
         {!!error && (
           <View style={[styles.errorBox, { backgroundColor: `${colors.danger}18` }]}>
             <Text style={[styles.errorText, { color: colors.danger }]}>{error}</Text>
@@ -177,167 +262,234 @@ export default function TasksScreen() {
         )}
 
         {loading && !refreshing ? (
-          <ActivityIndicator size="large" color={colors.brand} style={{ marginTop: 32 }} />
-        ) : filtered.length === 0 ? (
-          <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <Text style={[styles.emptyText, { color: colors.textMuted }]}>
-              Belum ada tugas di filter ini.
+          <ActivityIndicator size="large" color={colors.brand} style={{ marginTop: 40 }} />
+        ) : filteredTasks.length === 0 ? (
+          <SurfaceCard style={{ alignItems: "center", paddingVertical: 28 }}>
+            <Ionicons name="checkmark-done-circle-outline" size={38} color={colors.textMuted} />
+            <Text style={[styles.emptyTitle, { color: colors.text }]}>
+              {filter === "active" ? "Semua tugas aktif tuntas!" : "Belum ada tugas"}
             </Text>
-          </View>
+            <Text style={[styles.subtitle, { color: colors.textMuted }]}>
+              Tap tombol "+ Tambah" untuk mencatat tugas baru.
+            </Text>
+          </SurfaceCard>
         ) : (
-          filtered.map((t) => (
-            <Pressable
-              key={t.id}
-              onPress={() => handleToggle(t)}
-              style={[
-                styles.taskCard,
-                {
-                  backgroundColor: colors.card,
-                  borderColor: t.is_completed ? `${colors.leaf}55` : colors.border,
-                },
-              ]}
-            >
-              <View
-                style={[
-                  styles.checkbox,
-                  {
-                    backgroundColor: t.is_completed ? colors.leaf : "transparent",
-                    borderColor: t.is_completed ? colors.leaf : colors.textMuted,
-                  },
-                ]}
-              >
-                {t.is_completed && <Ionicons name="checkmark" size={14} color="#FFFFFF" />}
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text
-                  style={[
-                    styles.taskTitle,
-                    {
-                      color: t.is_completed ? colors.textMuted : colors.text,
-                      textDecorationLine: t.is_completed ? "line-through" : "none",
-                    },
-                  ]}
-                >
-                  {t.title}
-                </Text>
-                <Text style={[styles.taskMeta, { color: colors.textMuted }]}>
-                  Prioritas: {t.priority}
-                  {t.due_date ? ` · ${t.due_date}` : ""}
-                </Text>
-                {!!t.description && (
-                  <Text style={[styles.taskDesc, { color: colors.textMuted }]}>{t.description}</Text>
-                )}
-              </View>
-              <Pressable onPress={() => confirmDelete(t)} hitSlop={8}>
-                <Ionicons name="trash-outline" size={18} color={colors.danger} />
-              </Pressable>
-            </Pressable>
-          ))
+          <View style={{ gap: 10 }}>
+            {filteredTasks.map((t) => {
+              const meta = priorityMeta(t.priority);
+              const overdue = !t.is_completed && t.due_date && t.due_date < todayStr;
+              return (
+                <SurfaceCard key={t.id} style={{ padding: 14, gap: 8 }}>
+                  <View style={styles.taskRow}>
+                    <Pressable onPress={() => handleToggle(t)} hitSlop={8}>
+                      <View
+                        style={[
+                          styles.checkbox,
+                          {
+                            backgroundColor: t.is_completed ? colors.leaf : "transparent",
+                            borderColor: t.is_completed ? colors.leaf : meta.dotColor,
+                          },
+                        ]}
+                      >
+                        {t.is_completed && <Ionicons name="checkmark" size={14} color="#FFFFFF" />}
+                      </View>
+                    </Pressable>
+
+                    <Pressable onPress={() => openEditSheet(t)} style={{ flex: 1, gap: 4 }}>
+                      <Text
+                        style={[
+                          styles.taskTitle,
+                          {
+                            color: t.is_completed ? colors.textMuted : colors.text,
+                            textDecorationLine: t.is_completed ? "line-through" : "none",
+                          },
+                        ]}
+                      >
+                        {t.title}
+                      </Text>
+
+                      {t.description ? (
+                        <Text
+                          style={[styles.taskDesc, { color: colors.textMuted }]}
+                          numberOfLines={2}
+                        >
+                          {t.description}
+                        </Text>
+                      ) : null}
+
+                      <View style={styles.metaRow}>
+                        <View
+                          style={[
+                            styles.badge,
+                            { backgroundColor: `${meta.dotColor}1E` },
+                          ]}
+                        >
+                          <Text style={[styles.badgeText, { color: meta.dotColor }]}>
+                            {meta.label}
+                          </Text>
+                        </View>
+
+                        {t.due_date ? (
+                          <View
+                            style={[
+                              styles.badge,
+                              {
+                                backgroundColor: overdue
+                                  ? `${colors.danger}1F`
+                                  : colors.surfaceSoft,
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.badgeText,
+                                { color: overdue ? colors.danger : colors.textMuted },
+                              ]}
+                            >
+                              {overdue ? "Terlambat • " : ""}
+                              {formatShortDate(t.due_date)}
+                            </Text>
+                          </View>
+                        ) : null}
+                      </View>
+                    </Pressable>
+
+                    <Pressable onPress={() => handleDelete(t)} hitSlop={8} style={{ padding: 4 }}>
+                      <Ionicons name="trash-outline" size={18} color={colors.textMuted} />
+                    </Pressable>
+                  </View>
+                </SurfaceCard>
+              );
+            })}
+          </View>
         )}
       </ScrollView>
 
-      <Modal visible={modalOpen} animationType="slide" transparent>
-        <View style={styles.modalBackdrop}>
-          <View style={[styles.modalCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <View style={styles.modalHeader}>
-              <Text style={[styles.modalTitle, { color: colors.text }]}>Tambah Tugas Baru</Text>
-              <Pressable onPress={() => setModalOpen(false)}>
-                <Ionicons name="close" size={24} color={colors.textMuted} />
-              </Pressable>
-            </View>
-
-            <Text style={[styles.label, { color: colors.textMuted }]}>Judul Tugas</Text>
-            <TextInput
-              style={[styles.input, { backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
-              placeholder="mis. Kumpulkan laporan PKL"
-              placeholderTextColor={colors.textMuted}
-              value={title}
-              onChangeText={setTitle}
-            />
-
-            <Text style={[styles.label, { color: colors.textMuted }]}>Prioritas</Text>
-            <View style={styles.prioRow}>
-              {PRIORITIES.map((p) => {
-                const active = priority === p.key;
-                return (
-                  <Pressable
-                    key={p.key}
-                    onPress={() => setPriority(p.key)}
-                    style={[
-                      styles.prioChip,
-                      {
-                        backgroundColor: active ? colors.brand : colors.bg,
-                        borderColor: active ? colors.brand : colors.border,
-                      },
-                    ]}
-                  >
-                    <Text style={{ fontSize: 12, fontWeight: "700", color: active ? "#FFFFFF" : colors.text }}>
-                      {p.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            <Text style={[styles.label, { color: colors.textMuted }]}>Deadline (opsional, YYYY-MM-DD)</Text>
-            <TextInput
-              style={[styles.input, { backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
-              placeholder="2026-12-15"
-              placeholderTextColor={colors.textMuted}
-              value={dueDate}
-              onChangeText={setDueDate}
-            />
-
-            <Text style={[styles.label, { color: colors.textMuted }]}>Catatan (opsional)</Text>
-            <TextInput
-              style={[styles.input, { backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
-              placeholder="Detail tugas"
-              placeholderTextColor={colors.textMuted}
-              value={description}
-              onChangeText={setDescription}
-            />
-
-            <Pressable
-              disabled={saving || !title.trim()}
-              onPress={handleCreate}
-              style={[styles.saveBtn, { backgroundColor: colors.brand, opacity: saving || !title.trim() ? 0.5 : 1 }]}
-            >
-              <Text style={styles.saveBtnText}>{saving ? "Menyimpan..." : "Simpan Tugas"}</Text>
-            </Pressable>
-          </View>
+      {/* Bottom Sheet Tambah / Edit Tugas */}
+      <CustomBottomSheet
+        visible={sheetOpen}
+        onClose={() => setSheetOpen(false)}
+        title={editingTask ? "Edit Tugas" : "Tambah Tugas Baru"}
+      >
+        <View style={{ gap: 6 }}>
+          <Text style={[styles.inputLabel, { color: colors.textMuted }]}>Judul Tugas</Text>
+          <TextInput
+            value={titleInput}
+            onChangeText={setTitleInput}
+            placeholder="Contoh: Rapikan laporan harian PKL"
+            placeholderTextColor={colors.textMuted}
+            style={[styles.input, { backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
+          />
         </View>
-      </Modal>
+
+        <View style={{ gap: 6 }}>
+          <Text style={[styles.inputLabel, { color: colors.textMuted }]}>Deskripsi (Opsional)</Text>
+          <TextInput
+            value={descInput}
+            onChangeText={setDescInput}
+            placeholder="Catatan detail tugas..."
+            placeholderTextColor={colors.textMuted}
+            multiline
+            style={[
+              styles.input,
+              { minHeight: 72, textAlignVertical: "top", backgroundColor: colors.bg, borderColor: colors.border, color: colors.text },
+            ]}
+          />
+        </View>
+
+        <PickerField
+          label="Prioritas"
+          value={priorityMeta(priority).label}
+          onPress={() => setPickerVisible(true)}
+        />
+
+        <View style={{ gap: 6 }}>
+          <Text style={[styles.inputLabel, { color: colors.textMuted }]}>
+            Deadline (Opsional • YYYY-MM-DD)
+          </Text>
+          <View style={styles.chipRow}>
+            {[
+              { label: "Tanpa", val: "" },
+              { label: "Hari Ini", val: todayStr },
+              { label: "Besok", val: addDaysDateStr(new Date(), 1) },
+              { label: "+7 Hari", val: addDaysDateStr(new Date(), 7) },
+            ].map((chip) => (
+              <Pressable
+                key={chip.label}
+                onPress={() => setDueDateInput(chip.val)}
+                style={[
+                  styles.quickChip,
+                  {
+                    backgroundColor:
+                      dueDateInput === chip.val ? `${colors.brand}20` : colors.surfaceSoft,
+                    borderColor: dueDateInput === chip.val ? colors.brand : colors.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.quickChipText,
+                    { color: dueDateInput === chip.val ? colors.brand : colors.textMuted },
+                  ]}
+                >
+                  {chip.label}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+          <TextInput
+            value={dueDateInput}
+            onChangeText={setDueDateInput}
+            placeholder="YYYY-MM-DD"
+            placeholderTextColor={colors.textMuted}
+            style={[styles.input, { backgroundColor: colors.bg, borderColor: colors.border, color: colors.text }]}
+          />
+        </View>
+
+        <GradientButton
+          title={editingTask ? "Simpan Perubahan" : "Simpan Tugas"}
+          icon="checkmark"
+          loading={saving}
+          onPress={handleSaveTask}
+        />
+      </CustomBottomSheet>
+
+      <CustomPickerModal
+        visible={pickerVisible}
+        onClose={() => setPickerVisible(false)}
+        title="Pilih Prioritas Tugas"
+        options={PRIORITY_OPTIONS}
+        selectedValue={priority}
+        onSelect={setPriority}
+      />
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: 16, paddingTop: 12 },
-  title: { fontSize: 24, fontWeight: "800" },
-  subtitle: { fontSize: 12, marginTop: 2 },
-  addBtn: { flexDirection: "row", alignItems: "center", gap: 4, borderRadius: RADII.pill, paddingHorizontal: 14, paddingVertical: 9 },
-  addBtnText: { color: "#FFFFFF", fontSize: 13, fontWeight: "800" },
-  filterRow: { flexDirection: "row", gap: 8, paddingHorizontal: 16, paddingVertical: 12 },
-  filterChip: { borderWidth: 1, borderRadius: RADII.pill, paddingHorizontal: 14, paddingVertical: 6 },
-  container: { paddingHorizontal: 16, paddingBottom: 32, gap: 10 },
-  errorBox: { borderRadius: RADII.sm, padding: 12 },
-  errorText: { fontSize: 13, fontWeight: "600" },
-  card: { borderRadius: RADII.lg, borderWidth: 1, padding: 18, alignItems: "center" },
-  emptyText: { fontSize: 13, fontStyle: "italic" },
-  taskCard: { flexDirection: "row", alignItems: "flex-start", gap: 12, borderWidth: 1, borderRadius: RADII.md, padding: 14 },
-  checkbox: { width: 22, height: 22, borderRadius: 7, borderWidth: 1.8, alignItems: "center", justifyContent: "center", marginTop: 2 },
-  taskTitle: { fontSize: 15, fontWeight: "700" },
-  taskMeta: { fontSize: 12, marginTop: 3, textTransform: "capitalize" },
-  taskDesc: { fontSize: 12, marginTop: 4 },
-  modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.55)", justifyContent: "center", padding: 18 },
-  modalCard: { borderRadius: RADII.lg, borderWidth: 1, padding: 20, gap: 10 },
-  modalHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 4 },
-  modalTitle: { fontSize: 18, fontWeight: "800" },
-  label: { fontSize: 12, fontWeight: "600", marginTop: 4 },
-  input: { borderWidth: 1, borderRadius: RADII.md, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14 },
-  prioRow: { flexDirection: "row", gap: 8 },
-  prioChip: { flex: 1, borderWidth: 1, borderRadius: RADII.pill, paddingVertical: 8, alignItems: "center" },
-  saveBtn: { borderRadius: RADII.md, paddingVertical: 14, alignItems: "center", marginTop: 8 },
-  saveBtnText: { color: "#FFFFFF", fontSize: 15, fontWeight: "800" },
+  container: { padding: 16, paddingBottom: 32, gap: 14 },
+  headerRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 10 },
+  title: { fontFamily: FONTS.extrabold, fontSize: 22 },
+  subtitle: { fontFamily: FONTS.regular, fontSize: 12, marginTop: 2 },
+  xpToast: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingVertical: 10, borderRadius: RADII.md },
+  xpToastText: { fontFamily: FONTS.bold, color: "#FFFFFF", fontSize: 13 },
+  filterRow: { flexDirection: "row", gap: 8 },
+  filterChip: { borderWidth: 1, borderRadius: RADII.pill, paddingHorizontal: 14, paddingVertical: 7 },
+  filterLabel: { fontFamily: FONTS.bold, fontSize: 12 },
+  errorBox: { borderRadius: RADII.md, padding: 12 },
+  errorText: { fontFamily: FONTS.semibold, fontSize: 13 },
+  emptyTitle: { fontFamily: FONTS.bold, fontSize: 16 },
+  taskRow: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
+  checkbox: { width: 22, height: 22, borderRadius: 7, borderWidth: 2, alignItems: "center", justifyContent: "center", marginTop: 2 },
+  taskTitle: { fontFamily: FONTS.bold, fontSize: 15 },
+  taskDesc: { fontFamily: FONTS.regular, fontSize: 12, lineHeight: 17 },
+  metaRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 2 },
+  badge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: RADII.pill },
+  badgeText: { fontFamily: FONTS.bold, fontSize: 10 },
+  inputLabel: { fontFamily: FONTS.semibold, fontSize: 12 },
+  input: { borderWidth: 1, borderRadius: RADII.md, paddingHorizontal: 14, paddingVertical: 11, fontFamily: FONTS.medium, fontSize: 14 },
+  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  quickChip: { borderWidth: 1, borderRadius: RADII.pill, paddingHorizontal: 11, paddingVertical: 6 },
+  quickChipText: { fontFamily: FONTS.bold, fontSize: 11 },
 });

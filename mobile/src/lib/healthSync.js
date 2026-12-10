@@ -14,9 +14,9 @@ import { syncWorkouts, upsertHealthCheckin } from "./api";
 import { syncYoutubeUsageAndAlerts } from "./jibunShield";
 
 const LAST_SYNC_KEY = "jibun_last_health_sync";
-const AUTO_SYNC_INTERVAL_MS = 15 * 60 * 1000;
+const TELEMETRY_THROTTLE_MS = 2 * 60 * 1000;
 
-let lastAutoSyncAttemptAt = 0;
+let lastTelemetrySyncAt = 0;
 
 export const HEALTH_PERMISSIONS = [
   { accessType: "read", recordType: "Steps" },
@@ -53,21 +53,42 @@ function toLocalDateStr(dateInput) {
   return `${y}-${m}-${day}`;
 }
 
-function getTimeRanges() {
+function getLocalRanges() {
   const now = new Date();
+
+  // Hitung batas 00:00:00 waktu lokal perangkat (WIB), bukan UTC string.
   const startOfToday = new Date(now);
   startOfToday.setHours(0, 0, 0, 0);
 
-  // Tidur semalam bisa dimulai sejak sore hari kemarin.
+  // Rentang tidur: kemarin 18:00 lokal s/d hari ini 15:00 lokal.
   const sleepWindowStart = new Date(startOfToday);
   sleepWindowStart.setDate(sleepWindowStart.getDate() - 1);
   sleepWindowStart.setHours(18, 0, 0, 0);
 
-  // Tarik workout 3 hari terakhir untuk antisipasi keterlambatan sinkronisasi jam.
+  const sleepWindowEnd = new Date(startOfToday);
+  sleepWindowEnd.setHours(15, 0, 0, 0);
+
+  // Tarik workout 3 hari terakhir agar sesi yang telat masuk tetap tersinkron.
   const workoutWindowStart = new Date(startOfToday);
   workoutWindowStart.setDate(workoutWindowStart.getDate() - 2);
 
-  return { now, startOfToday, sleepWindowStart, workoutWindowStart };
+  return { now, startOfToday, sleepWindowStart, sleepWindowEnd, workoutWindowStart };
+}
+
+function mergeIntervals(intervals) {
+  if (intervals.length === 0) return [];
+  const sorted = [...intervals].sort((a, b) => a[0] - b[0]);
+  const merged = [[sorted[0][0], sorted[0][1]]];
+  for (let i = 1; i < sorted.length; i += 1) {
+    const [start, end] = sorted[i];
+    const last = merged[merged.length - 1];
+    if (start <= last[1]) {
+      last[1] = Math.max(last[1], end);
+    } else {
+      merged.push([start, end]);
+    }
+  }
+  return merged;
 }
 
 export async function getLastHealthSync() {
@@ -172,28 +193,36 @@ async function readTodaySteps(startOfToday, now) {
   return (res?.records || []).reduce((acc, rec) => acc + (Number(rec.count) || 0), 0);
 }
 
-async function readTodaySleepHours(sleepWindowStart, startOfToday, now) {
+async function readTodaySleepHours(sleepWindowStart, sleepWindowEnd, now) {
+  const queryEnd = new Date(Math.min(sleepWindowEnd.getTime(), now.getTime()));
+  const winStartMs = sleepWindowStart.getTime();
+  const winEndMs = queryEnd.getTime();
+  if (winEndMs <= winStartMs) return 0;
+
   const res = await readRecords("SleepSession", {
     timeRangeFilter: {
       operator: "between",
       startTime: sleepWindowStart.toISOString(),
-      endTime: now.toISOString(),
+      endTime: queryEnd.toISOString(),
     },
   });
 
-  const startTodayMs = startOfToday.getTime();
-  const nowMs = now.getTime();
-  let totalSleepMs = 0;
-
+  // Gabungkan interval tidur utama agar sesi tumpang-tindih atau sebelum tengah malam akurat.
+  const intervals = [];
   for (const session of res?.records || []) {
-    const endMs = new Date(session.endTime).getTime();
-    const startMs = new Date(session.startTime).getTime();
-    // Hitung sesi tidur yang bangun/selesai pada hari ini.
-    if (endMs >= startTodayMs && endMs <= nowMs && endMs > startMs) {
-      totalSleepMs += endMs - startMs;
+    const rawStart = new Date(session.startTime).getTime();
+    const rawEnd = new Date(session.endTime).getTime();
+    if (!(rawEnd > rawStart)) continue;
+
+    const clampedStart = Math.max(rawStart, winStartMs);
+    const clampedEnd = Math.min(rawEnd, winEndMs);
+    if (clampedEnd > clampedStart) {
+      intervals.push([clampedStart, clampedEnd]);
     }
   }
 
+  const merged = mergeIntervals(intervals);
+  const totalSleepMs = merged.reduce((acc, [start, end]) => acc + (end - start), 0);
   return Math.round((totalSleepMs / 3_600_000) * 10) / 10;
 }
 
@@ -273,7 +302,7 @@ async function readRecentWorkouts(workoutWindowStart, now, todayStr) {
 }
 
 export async function syncHealthConnectNow({ requestIfMissing = false } = {}) {
-  let state = await checkHealthConnectState();
+  const state = await checkHealthConnectState();
   if (!state.available) {
     throw new Error(state.reason || "Health Connect tidak tersedia.");
   }
@@ -288,19 +317,20 @@ export async function syncHealthConnectNow({ requestIfMissing = false } = {}) {
     }
   }
 
-  const { now, startOfToday, sleepWindowStart, workoutWindowStart } = getTimeRanges();
+  const { now, startOfToday, sleepWindowStart, sleepWindowEnd, workoutWindowStart } =
+    getLocalRanges();
   const todayStr = toLocalDateStr(now);
 
   const [steps, sleepHours, heartRateAvg, workoutsData, youtubeMinutes] =
     await Promise.all([
       readTodaySteps(startOfToday, now),
-      readTodaySleepHours(sleepWindowStart, startOfToday, now),
+      readTodaySleepHours(sleepWindowStart, sleepWindowEnd, now),
       readTodayAvgHeartRate(startOfToday, now),
       readRecentWorkouts(workoutWindowStart, now, todayStr),
       syncYoutubeUsageAndAlerts({ forceUpload: false }).catch(() => null),
     ]);
 
-  // Partial upsert: hanya kirim metrik yang punya nilai agar tidak menimpa metrik lain di backend.
+  // Partial upsert: hanya kirim metrik bernilai valid agar data lain tidak tertimpa.
   const checkinPayload = {
     checkin_date: todayStr,
     ...(sleepHours > 0 ? { sleep_hours: sleepHours } : {}),
@@ -341,21 +371,31 @@ export async function syncHealthConnectNow({ requestIfMissing = false } = {}) {
   return summary;
 }
 
-export async function autoSyncOnAppOpen() {
-  const now = Date.now();
-  if (now - lastAutoSyncAttemptAt < AUTO_SYNC_INTERVAL_MS) {
-    return null;
-  }
-  lastAutoSyncAttemptAt = now;
-
+export async function syncAllTelemetry({ force = false } = {}) {
   try {
-    await syncYoutubeUsageAndAlerts({ forceUpload: false });
+    // Cek durasi YouTube secara langsung & upload bila nilainya berubah.
+    const youtubeMinutes = await syncYoutubeUsageAndAlerts({ forceUpload: force }).catch(
+      () => null
+    );
+
+    const now = Date.now();
+    if (!force && now - lastTelemetrySyncAt < TELEMETRY_THROTTLE_MS) {
+      return { youtubeMinutes, healthSynced: false };
+    }
+    lastTelemetrySyncAt = now;
+
     const state = await checkHealthConnectState();
     if (!state.available || !state.connected) {
-      return null;
+      return { youtubeMinutes, healthSynced: false };
     }
-    return await syncHealthConnectNow({ requestIfMissing: false });
+
+    const summary = await syncHealthConnectNow({ requestIfMissing: false });
+    return { ...summary, healthSynced: true };
   } catch {
     return null;
   }
+}
+
+export async function autoSyncOnAppOpen() {
+  return syncAllTelemetry({ force: false });
 }

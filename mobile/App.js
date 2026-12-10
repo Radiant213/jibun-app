@@ -1,7 +1,25 @@
-import { useEffect } from "react";
-import { ActivityIndicator, AppState, StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  Animated,
+  AppState,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { StatusBar } from "expo-status-bar";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
+import * as Haptics from "expo-haptics";
+import * as Linking from "expo-linking";
+import {
+  PlusJakartaSans_400Regular,
+  PlusJakartaSans_500Medium,
+  PlusJakartaSans_600SemiBold,
+  PlusJakartaSans_700Bold,
+  PlusJakartaSans_800ExtraBold,
+  useFonts,
+} from "@expo-google-fonts/plus-jakarta-sans";
 import { DarkTheme, DefaultTheme, NavigationContainer } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
@@ -9,35 +27,106 @@ import { Ionicons } from "@expo/vector-icons";
 import JibunLogo from "./src/components/JibunLogo";
 import { savePushToken } from "./src/lib/api";
 import { AuthProvider, useAuth } from "./src/lib/AuthContext";
-import { autoSyncOnAppOpen } from "./src/lib/healthSync";
+import { registerBackgroundTelemetry } from "./src/lib/backgroundTasks";
+import { getBrutalAlarms, syncAllBrutalAlarmsToNative } from "./src/lib/brutalAlarm";
+import { syncAllTelemetry } from "./src/lib/healthSync";
+import { getActiveAlarm } from "./src/lib/jibunShield";
 import {
   initNotificationChannel,
   registerExpoPushTokenIfPossible,
 } from "./src/lib/notifications";
 import { ThemeProvider, useTheme } from "./src/lib/ThemeContext";
-import LoginScreen from "./src/screens/LoginScreen";
-import RegisterScreen from "./src/screens/RegisterScreen";
-import TodayScreen from "./src/screens/TodayScreen";
+import AlarmRingScreen from "./src/screens/AlarmRingScreen";
+import BrutalAlarmScreen from "./src/screens/BrutalAlarmScreen";
+import CalendarScreen from "./src/screens/CalendarScreen";
+import FinanceScreen from "./src/screens/FinanceScreen";
 import FocusShieldScreen from "./src/screens/FocusShieldScreen";
-import TasksScreen from "./src/screens/TasksScreen";
+import FocusStudyScreen from "./src/screens/FocusStudyScreen";
+import GoalsScreen from "./src/screens/GoalsScreen";
+import HealthWorkoutScreen from "./src/screens/HealthWorkoutScreen";
+import HomeScreen from "./src/screens/HomeScreen";
+import LoginScreen from "./src/screens/LoginScreen";
+import MenuScreen from "./src/screens/MenuScreen";
+import NotesScreen from "./src/screens/NotesScreen";
+import RegisterScreen from "./src/screens/RegisterScreen";
+import SettingsScreen from "./src/screens/SettingsScreen";
 import SocialScreen from "./src/screens/SocialScreen";
-import ProfileScreen from "./src/screens/ProfileScreen";
+import TasksScreen from "./src/screens/TasksScreen";
 import YoutubeShieldScreen from "./src/screens/YoutubeShieldScreen";
+import { FONTS, RADII } from "./src/theme";
 
 const Stack = createNativeStackNavigator();
-const ProfileStack = createNativeStackNavigator();
+const MenuStack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
 
 const TAB_ICONS = {
-  Today: { focused: "today", unfocused: "today-outline" },
-  FocusShield: { focused: "shield-checkmark", unfocused: "shield-checkmark-outline" },
+  Home: { focused: "today", unfocused: "today-outline" },
+  Calendar: { focused: "calendar", unfocused: "calendar-outline" },
   Tasks: { focused: "checkbox", unfocused: "checkbox-outline" },
-  Social: { focused: "people", unfocused: "people-outline" },
-  Profile: { focused: "person", unfocused: "person-outline" },
+  Finance: { focused: "wallet", unfocused: "wallet-outline" },
+  Menu: { focused: "grid", unfocused: "grid-outline" },
 };
+
+function CustomTabButton({ children, onPress, accessibilityState, style, ...rest }) {
+  const focused = Boolean(rest["aria-selected"] ?? accessibilityState?.selected);
+  const scale = useRef(new Animated.Value(focused ? 1 : 0.94)).current;
+
+  useEffect(() => {
+    Animated.spring(scale, {
+      toValue: focused ? 1 : 0.94,
+      useNativeDriver: true,
+      speed: 22,
+      bounciness: 6,
+    }).start();
+  }, [focused, scale]);
+
+  const handlePress = (e) => {
+    Haptics.selectionAsync().catch(() => {});
+    onPress?.(e);
+  };
+
+  return (
+    <Pressable
+      onPress={handlePress}
+      android_ripple={null}
+      style={[style, styles.tabPressable]}
+    >
+      <Animated.View
+        style={[
+          styles.tabInnerPill,
+          {
+            backgroundColor: focused ? "rgba(240, 84, 79, 0.14)" : "transparent",
+            transform: [{ scale }],
+          },
+        ]}
+      >
+        {children}
+      </Animated.View>
+    </Pressable>
+  );
+}
+
+function MenuStackScreen() {
+  return (
+    <MenuStack.Navigator screenOptions={{ headerShown: false }}>
+      <MenuStack.Screen name="MenuHome" component={MenuScreen} />
+      <MenuStack.Screen name="YoutubeShield" component={YoutubeShieldScreen} />
+      <MenuStack.Screen name="BrutalAlarm" component={BrutalAlarmScreen} />
+      <MenuStack.Screen name="HealthWorkout" component={HealthWorkoutScreen} />
+      <MenuStack.Screen name="FocusShield" component={FocusShieldScreen} />
+      <MenuStack.Screen name="FocusStudy" component={FocusStudyScreen} />
+      <MenuStack.Screen name="Goals" component={GoalsScreen} />
+      <MenuStack.Screen name="Notes" component={NotesScreen} />
+      <MenuStack.Screen name="Social" component={SocialScreen} />
+      <MenuStack.Screen name="Settings" component={SettingsScreen} />
+    </MenuStack.Navigator>
+  );
+}
 
 function MainTabs() {
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
+  const bottomInset = Math.max(insets.bottom, 10);
 
   return (
     <Tab.Navigator
@@ -49,15 +138,20 @@ function MainTabs() {
         tabBarStyle: {
           backgroundColor: colors.card,
           borderTopColor: colors.border,
-          height: 62,
+          borderTopWidth: 1,
+          height: 58 + bottomInset,
           paddingTop: 6,
-          paddingBottom: 8,
+          paddingBottom: bottomInset,
+          paddingHorizontal: 6,
+          elevation: 8,
         },
         tabBarLabelStyle: {
-          fontSize: 11,
-          fontWeight: "600",
+          fontFamily: FONTS.bold,
+          fontSize: 10.5,
+          marginTop: 1,
         },
-        tabBarIcon: ({ focused, color, size }) => {
+        tabBarButton: (props) => <CustomTabButton {...props} />,
+        tabBarIcon: ({ focused, color }) => {
           const iconPair = TAB_ICONS[route.name] || {
             focused: "ellipse",
             unfocused: "ellipse-outline",
@@ -65,80 +159,119 @@ function MainTabs() {
           return (
             <Ionicons
               name={focused ? iconPair.focused : iconPair.unfocused}
-              size={size}
+              size={20}
               color={color}
             />
           );
         },
       })}
     >
+      <Tab.Screen name="Home" component={HomeScreen} options={{ title: "Hari Ini" }} />
       <Tab.Screen
-        name="Today"
-        component={TodayScreen}
-        options={{ title: "Hari Ini" }}
+        name="Calendar"
+        component={CalendarScreen}
+        options={{ title: "Kalender" }}
       />
+      <Tab.Screen name="Tasks" component={TasksScreen} options={{ title: "Tugas" }} />
       <Tab.Screen
-        name="FocusShield"
-        component={FocusShieldScreen}
-        options={{ title: "Focus Shield" }}
+        name="Finance"
+        component={FinanceScreen}
+        options={{ title: "Keuangan" }}
       />
-      <Tab.Screen
-        name="Tasks"
-        component={TasksScreen}
-        options={{ title: "Tugas" }}
-      />
-      <Tab.Screen
-        name="Social"
-        component={SocialScreen}
-        options={{ title: "Sosial" }}
-      />
-      <Tab.Screen
-        name="Profile"
-        component={ProfileStackScreen}
-        options={{ title: "Profil" }}
-      />
+      <Tab.Screen name="Menu" component={MenuStackScreen} options={{ title: "Menu" }} />
     </Tab.Navigator>
-  );
-}
-
-function ProfileStackScreen() {
-  return (
-    <ProfileStack.Navigator screenOptions={{ headerShown: false }}>
-      <ProfileStack.Screen name="ProfileHome" component={ProfileScreen} />
-      <ProfileStack.Screen name="YoutubeShield" component={YoutubeShieldScreen} />
-    </ProfileStack.Navigator>
   );
 }
 
 function RootNavigator() {
   const { colors, isDark } = useTheme();
-  const { user, loading } = useAuth();
+  const { user, loading, refreshUser } = useAuth();
+  const [activeAlarm, setActiveAlarm] = useState(null);
+
+  const [fontsLoaded, fontError] = useFonts({
+    PlusJakartaSans_400Regular,
+    PlusJakartaSans_500Medium,
+    PlusJakartaSans_600SemiBold,
+    PlusJakartaSans_700Bold,
+    PlusJakartaSans_800ExtraBold,
+  });
+
+  const checkAlarmState = useCallback(async (incomingUrl = null) => {
+    const active = await getActiveAlarm();
+    if (active) {
+      setActiveAlarm(active);
+      return;
+    }
+
+    if (incomingUrl && incomingUrl.startsWith("jibun://alarm-ring")) {
+      const parsed = Linking.parse(incomingUrl);
+      const id = String(parsed?.queryParams?.id || "");
+      const saved = await getBrutalAlarms().catch(() => []);
+      const found = saved.find((it) => it.id === id);
+      setActiveAlarm(
+        found || {
+          id: id || "alarm",
+          title: "Alarm Jibun Aktif",
+          missionType: "photo",
+        }
+      );
+    }
+  }, []);
 
   useEffect(() => {
     initNotificationChannel();
-  }, []);
+    syncAllBrutalAlarmsToNative().catch(() => {});
+    registerBackgroundTelemetry().catch(() => {});
+    checkAlarmState();
+
+    Linking.getInitialURL().then((url) => {
+      if (url) checkAlarmState(url);
+    });
+
+    const linkSub = Linking.addEventListener("url", ({ url }) => {
+      checkAlarmState(url);
+    });
+    const appSub = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "active") {
+        checkAlarmState();
+      }
+    });
+
+    return () => {
+      linkSub.remove();
+      appSub.remove();
+    };
+  }, [checkAlarmState]);
 
   useEffect(() => {
     if (!user?.id) return undefined;
 
     registerExpoPushTokenIfPossible(savePushToken);
-    autoSyncOnAppOpen();
+    syncAllTelemetry({ force: false });
 
     const sub = AppState.addEventListener("change", (nextState) => {
       if (nextState === "active") {
-        autoSyncOnAppOpen();
+        syncAllTelemetry({ force: false });
       }
     });
     return () => sub.remove();
   }, [user?.id]);
 
-  if (loading) {
+  if (loading || (!fontsLoaded && !fontError)) {
     return (
       <View style={[styles.splash, { backgroundColor: colors.bg }]}>
         <StatusBar style={isDark ? "light" : "dark"} />
-        <JibunLogo size={56} />
+        <JibunLogo size={60} />
         <ActivityIndicator size="large" color={colors.brand} style={styles.spinner} />
-        <Text style={[styles.loadingText, { color: colors.textMuted }]}>
+        <Text
+          style={[
+            styles.loadingText,
+            {
+              color: colors.textMuted,
+              fontFamily: fontsLoaded ? FONTS.semibold : undefined,
+            },
+          ]}
+        >
           Memuat Jibun...
         </Text>
       </View>
@@ -162,7 +295,15 @@ function RootNavigator() {
   return (
     <NavigationContainer theme={navTheme}>
       <StatusBar style={isDark ? "light" : "dark"} />
-      {user ? (
+      {activeAlarm ? (
+        <AlarmRingScreen
+          alarm={activeAlarm}
+          onResolved={() => {
+            setActiveAlarm(null);
+            if (user?.id) refreshUser?.();
+          }}
+        />
+      ) : user ? (
         <MainTabs />
       ) : (
         <Stack.Navigator screenOptions={{ headerShown: false }}>
@@ -198,6 +339,18 @@ const styles = StyleSheet.create({
   },
   loadingText: {
     fontSize: 14,
-    fontWeight: "500",
+  },
+  tabPressable: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 3,
+  },
+  tabInnerPill: {
+    width: "92%",
+    paddingVertical: 5,
+    borderRadius: RADII.md,
+    alignItems: "center",
+    justifyContent: "center",
   },
 });

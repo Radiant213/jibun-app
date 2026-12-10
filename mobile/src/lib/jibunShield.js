@@ -18,6 +18,7 @@ export const DEFAULT_SHIELD_SETTINGS = {
   bedtimeStart: "22:30",
   bedtimeEnd: "06:00",
   emergencyUnlockUntil: 0,
+  strictLockUntil: 0,
 };
 
 export const DEFAULT_QUOTA_SCHEDULE = {
@@ -49,17 +50,27 @@ export async function getQuotaSchedule() {
 }
 
 export async function saveQuotaSchedule({ weekdayMinutes, weekendMinutes }) {
+  const weekend = isWeekendToday();
   const clean = {
     weekdayMinutes: Math.max(1, Math.min(1440, Math.round(Number(weekdayMinutes) || 60))),
     weekendMinutes: Math.max(1, Math.min(1440, Math.round(Number(weekendMinutes) || 90))),
   };
-  await SecureStore.setItemAsync(QUOTA_SCHEDULE_KEY, JSON.stringify(clean));
 
-  const activeQuota = isWeekendToday() ? clean.weekendMinutes : clean.weekdayMinutes;
+  let activeQuota = weekend ? clean.weekendMinutes : clean.weekdayMinutes;
+  let blockedByStrictLock = false;
+
   if (NativeShield) {
-    await NativeShield.updateSettings({ dailyQuotaMinutes: activeQuota });
+    const updated = await NativeShield.updateSettings({ dailyQuotaMinutes: activeQuota });
+    if (typeof updated?.dailyQuotaMinutes === "number" && updated.dailyQuotaMinutes !== activeQuota) {
+      blockedByStrictLock = true;
+      activeQuota = updated.dailyQuotaMinutes;
+      if (weekend) clean.weekendMinutes = activeQuota;
+      else clean.weekdayMinutes = activeQuota;
+    }
   }
-  return { ...clean, activeQuota };
+
+  await SecureStore.setItemAsync(QUOTA_SCHEDULE_KEY, JSON.stringify(clean));
+  return { ...clean, activeQuota, blockedByStrictLock };
 }
 
 export async function getShieldStatus() {
@@ -104,6 +115,17 @@ export async function getShieldStatus() {
   };
 }
 
+export async function getTodayYoutubeMinutes() {
+  if (!NativeShield) return 0;
+  try {
+    const granted = await NativeShield.isUsageAccessGranted();
+    if (!granted) return 0;
+    return Number(await NativeShield.getTodayYoutubeMinutes()) || 0;
+  } catch {
+    return 0;
+  }
+}
+
 export async function updateShieldSettings(patch) {
   if (!NativeShield) {
     return { ...DEFAULT_SHIELD_SETTINGS, ...patch };
@@ -126,6 +148,106 @@ export async function activateEmergencyUnlock(minutes = 10) {
     return Date.now() + minutes * 60_000;
   }
   return NativeShield.activateEmergencyUnlock(minutes);
+}
+
+export async function activateStrictLock(durationMinutes = 1440) {
+  const safeMins = Math.max(1, Math.min(2880, Math.round(Number(durationMinutes) || 1440)));
+  if (!NativeShield) {
+    return Date.now() + safeMins * 60_000;
+  }
+  return NativeShield.activateStrictLock(safeMins);
+}
+
+export function computeStrictLockPresetMinutes(presetKey) {
+  const now = new Date();
+  if (presetKey === "today_end") {
+    const endToday = new Date(now);
+    endToday.setHours(23, 59, 59, 0);
+    return Math.max(1, Math.min(2880, Math.ceil((endToday.getTime() - now.getTime()) / 60_000)));
+  }
+  if (presetKey === "weekend") {
+    const nextMon = new Date(now);
+    const daysUntilMon = (1 - nextMon.getDay() + 7) % 7;
+    nextMon.setDate(nextMon.getDate() + daysUntilMon);
+    nextMon.setHours(6, 0, 0, 0);
+    if (nextMon.getTime() <= now.getTime()) {
+      nextMon.setDate(nextMon.getDate() + 7);
+    }
+    return Math.max(60, Math.min(2880, Math.ceil((nextMon.getTime() - now.getTime()) / 60_000)));
+  }
+  // Default "24h"
+  return 1440;
+}
+
+// --- Brutal Alarm Native Bridge (cocok 1:1 dengan JibunShieldModule.kt) ---
+
+export async function scheduleBrutalAlarm(config) {
+  if (!NativeShield) {
+    return {
+      ok: false,
+      nativeUnavailable: true,
+      id: config?.id || "",
+      scheduledAt: null,
+      canScheduleExactAlarms: false,
+    };
+  }
+  return NativeShield.scheduleBrutalAlarm(JSON.stringify(config));
+}
+
+export async function cancelBrutalAlarm(alarmId) {
+  if (!NativeShield) return true;
+  return NativeShield.cancelBrutalAlarm(String(alarmId));
+}
+
+export async function stopActiveAlarm() {
+  if (!NativeShield) return true;
+  return NativeShield.stopActiveAlarm();
+}
+
+export async function getActiveAlarm() {
+  if (!NativeShield) return null;
+  try {
+    return await NativeShield.getActiveAlarm();
+  } catch {
+    return null;
+  }
+}
+
+export async function markAlarmCompletedToday(alarmId) {
+  if (!NativeShield || !alarmId) return false;
+  try {
+    return await NativeShield.markAlarmCompletedToday(String(alarmId));
+  } catch {
+    return false;
+  }
+}
+
+export async function canScheduleExactAlarms() {
+  if (!NativeShield) return false;
+  try {
+    return Boolean(await NativeShield.canScheduleExactAlarms());
+  } catch {
+    return false;
+  }
+}
+
+export async function openExactAlarmSettings() {
+  if (!NativeShield) return false;
+  return NativeShield.openExactAlarmSettings();
+}
+
+export async function canUseFullScreenIntent() {
+  if (!NativeShield) return false;
+  try {
+    return Boolean(await NativeShield.canUseFullScreenIntent());
+  } catch {
+    return true;
+  }
+}
+
+export async function openFullScreenIntentSettings() {
+  if (!NativeShield) return false;
+  return NativeShield.openFullScreenIntentSettings();
 }
 
 function todayLocalDate() {

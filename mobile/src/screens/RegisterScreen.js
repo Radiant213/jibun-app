@@ -12,11 +12,13 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
+import GradientButton from "../components/GradientButton";
 import JibunLogo from "../components/JibunLogo";
+import SurfaceCard from "../components/SurfaceCard";
 import { registerUser } from "../lib/api";
 import { useAuth } from "../lib/AuthContext";
 import { useTheme } from "../lib/ThemeContext";
-import { RADII } from "../theme";
+import { FONTS, RADII } from "../theme";
 
 export default function RegisterScreen({ navigation }) {
   const { colors } = useTheme();
@@ -70,7 +72,7 @@ export default function RegisterScreen({ navigation }) {
             <Text style={[styles.brandTitle, { color: colors.text }]}>Jibun</Text>
           </View>
 
-          <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <SurfaceCard style={{ gap: 0, padding: 20 }}>
             <Text style={[styles.heading, { color: colors.text }]}>Buat Akun Baru</Text>
 
             <Text style={[styles.label, { color: colors.textMuted }]}>Nama</Text>
@@ -109,28 +111,13 @@ export default function RegisterScreen({ navigation }) {
               </View>
             )}
 
-            <Pressable
-              onPress={handleRegister}
+            <GradientButton
+              title="Daftar Sekarang"
               disabled={busy || !name.trim() || !email.trim() || password.length < 6}
-              style={({ pressed }) => [
-                styles.primaryBtn,
-                {
-                  backgroundColor: colors.brand,
-                  opacity:
-                    busy || !name.trim() || !email.trim() || password.length < 6
-                      ? 0.55
-                      : pressed
-                        ? 0.88
-                        : 1,
-                },
-              ]}
-            >
-              {loading ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <Text style={styles.primaryBtnText}>Daftar Sekarang</Text>
-              )}
-            </Pressable>
+              loading={loading}
+              onPress={handleRegister}
+              style={{ marginTop: 18 }}
+            />
 
             <View style={styles.dividerRow}>
               <View style={[styles.dividerLine, { backgroundColor: colors.border }]} />
@@ -164,10 +151,11 @@ export default function RegisterScreen({ navigation }) {
 
             <Pressable onPress={() => navigation.goBack()} style={styles.linkBtn}>
               <Text style={[styles.linkText, { color: colors.textMuted }]}>
-                Sudah punya akun? <Text style={{ color: colors.brand, fontWeight: "700" }}>Masuk di sini</Text>
+                Sudah punya akun?{" "}
+                <Text style={{ fontFamily: FONTS.bold, color: colors.brand }}>Masuk di sini</Text>
               </Text>
             </Pressable>
-          </View>
+          </SurfaceCard>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -188,24 +176,15 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     marginBottom: 10,
   },
-  brandTitle: { fontSize: 28, fontWeight: "800" },
-  card: { borderRadius: RADII.lg, borderWidth: 1, padding: 20 },
-  heading: { fontSize: 20, fontWeight: "700", marginBottom: 12 },
-  label: { fontSize: 12, fontWeight: "600", marginBottom: 6, marginTop: 10 },
-  input: { borderWidth: 1, borderRadius: RADII.md, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15 },
+  brandTitle: { fontFamily: FONTS.extrabold, fontSize: 28 },
+  heading: { fontFamily: FONTS.bold, fontSize: 20, marginBottom: 12 },
+  label: { fontFamily: FONTS.semibold, fontSize: 12, marginBottom: 6, marginTop: 10 },
+  input: { borderWidth: 1, borderRadius: RADII.md, paddingHorizontal: 14, paddingVertical: 12, fontFamily: FONTS.medium, fontSize: 15 },
   errorBox: { borderRadius: RADII.sm, padding: 10, marginTop: 14 },
-  errorText: { fontSize: 13, fontWeight: "600" },
-  primaryBtn: {
-    borderRadius: RADII.md,
-    paddingVertical: 14,
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: 18,
-  },
-  primaryBtnText: { color: "#FFFFFF", fontSize: 15, fontWeight: "700" },
+  errorText: { fontFamily: FONTS.semibold, fontSize: 13 },
   dividerRow: { flexDirection: "row", alignItems: "center", gap: 10, marginVertical: 14 },
   dividerLine: { flex: 1, height: 1 },
-  dividerText: { fontSize: 12, fontWeight: "600" },
+  dividerText: { fontFamily: FONTS.semibold, fontSize: 12 },
   googleBtn: {
     flexDirection: "row",
     alignItems: "center",
@@ -215,7 +194,7 @@ const styles = StyleSheet.create({
     borderRadius: RADII.md,
     paddingVertical: 13,
   },
-  googleBtnText: { fontSize: 14, fontWeight: "700" },
+  googleBtnText: { fontFamily: FONTS.bold, fontSize: 14 },
   linkBtn: { marginTop: 16, alignItems: "center" },
-  linkText: { fontSize: 13 },
+  linkText: { fontFamily: FONTS.regular, fontSize: 13 },
 });

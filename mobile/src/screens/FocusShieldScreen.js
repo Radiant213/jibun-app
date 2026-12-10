@@ -12,15 +12,21 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { LinearGradient } from "expo-linear-gradient";
+import * as Haptics from "expo-haptics";
 import { Ionicons } from "@expo/vector-icons";
+import GradientButton from "../components/GradientButton";
+import ScreenHeader from "../components/ScreenHeader";
+import SurfaceCard from "../components/SurfaceCard";
 import {
   createFocusShield,
+  deleteFocusShield,
   fetchFocusShield,
   logFocusUrge,
   resetFocusShield,
 } from "../lib/api";
 import { useTheme } from "../lib/ThemeContext";
-import { RADII } from "../theme";
+import { FONTS, RADII, SUNSET_GRADIENT } from "../theme";
 
 const CHALLENGES = [
   "Push-up 20x sekarang",
@@ -39,7 +45,7 @@ function formatClock(sec) {
   return `${m}:${s}`;
 }
 
-export default function FocusShieldScreen() {
+export default function FocusShieldScreen({ navigation }) {
   const { colors } = useTheme();
   const [data, setData] = useState({ trackers: [], recent_urges: [] });
   const [newLabel, setNewLabel] = useState("");
@@ -88,6 +94,7 @@ export default function FocusShieldScreen() {
   }, [modalOpen]);
 
   const openUrgeModal = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     const pick = CHALLENGES[Math.floor(Math.random() * CHALLENGES.length)];
     setChallenge(pick);
     setSecondsLeft(300);
@@ -105,6 +112,9 @@ export default function FocusShieldScreen() {
       if (!survived && selectedTrackerId) {
         await resetFocusShield(selectedTrackerId);
       }
+      Haptics.notificationAsync(
+        survived ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Warning
+      ).catch(() => {});
       setModalOpen(false);
       await load(true);
     } catch (err) {
@@ -136,20 +146,36 @@ export default function FocusShieldScreen() {
           text: "Reset",
           style: "destructive",
           onPress: async () => {
-            try {
-              await resetFocusShield(tracker.id);
-              await load(true);
-            } catch (err) {
-              Alert.alert("Error", err.message || "Gagal reset tracker.");
-            }
+            await resetFocusShield(tracker.id);
+            await load(true);
           },
         },
-      ],
+      ]
     );
+  };
+
+  const confirmDeleteTracker = (tracker) => {
+    Alert.alert("Hapus Tracker", `Hapus "${tracker.label}"?`, [
+      { text: "Batal", style: "cancel" },
+      {
+        text: "Hapus",
+        style: "destructive",
+        onPress: async () => {
+          await deleteFocusShield(tracker.id);
+          await load(true);
+        },
+      },
+    ]);
   };
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.bg }]} edges={["top"]}>
+      <ScreenHeader
+        title="Focus Shield"
+        subtitle="100% privat • Penjaga clean streak & dorongan"
+        onBack={navigation?.canGoBack() ? () => navigation.goBack() : null}
+      />
+
       <ScrollView
         contentContainerStyle={styles.container}
         refreshControl={
@@ -157,31 +183,28 @@ export default function FocusShieldScreen() {
             refreshing={refreshing}
             onRefresh={() => load(true)}
             tintColor={colors.brand}
-            colors={[colors.brand]}
           />
         }
       >
-        <Text style={[styles.title, { color: colors.text }]}>Focus Shield</Text>
-        <Text style={[styles.subtitle, { color: colors.textMuted }]}>
-          Penjaga stabilitas fokus harian. 100% privat untukmu.
-        </Text>
-
         {/* Tombol Besar Reset 5 Menit */}
-        <Pressable
-          onPress={openUrgeModal}
-          style={({ pressed }) => [
-            styles.urgeBtn,
-            { backgroundColor: colors.brand, opacity: pressed ? 0.9 : 1 },
-          ]}
-        >
-          <Ionicons name="timer" size={24} color="#FFFFFF" />
-          <View style={{ flex: 1 }}>
-            <Text style={styles.urgeBtnTitle}>Reset 5 Menit (Urge Button)</Text>
-            <Text style={styles.urgeBtnSub}>
-              Alihkan dorongan impulsif dengan timer &amp; tantangan fisik
-            </Text>
-          </View>
-          <Ionicons name="chevron-forward" size={20} color="#FFFFFF" />
+        <Pressable onPress={openUrgeModal} style={({ pressed }) => [{ opacity: pressed ? 0.9 : 1 }]}>
+          <LinearGradient
+            colors={SUNSET_GRADIENT}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.urgeBtn}
+          >
+            <View style={styles.urgeIconCircle}>
+              <Ionicons name="timer" size={24} color="#FFFFFF" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.urgeBtnTitle}>Reset 5 Menit (Urge Button)</Text>
+              <Text style={styles.urgeBtnSub}>
+                Alihkan dorongan impulsif dengan countdown &amp; tantangan fisik
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={20} color="#FFFFFF" />
+          </LinearGradient>
         </Pressable>
 
         {!!error && (
@@ -190,8 +213,7 @@ export default function FocusShieldScreen() {
           </View>
         )}
 
-        {/* Tambah Tracker */}
-        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        <SurfaceCard>
           <Text style={[styles.cardTitle, { color: colors.text }]}>Clean Streak Trackers</Text>
           <View style={styles.addRow}>
             <TextInput
@@ -204,14 +226,18 @@ export default function FocusShieldScreen() {
             <Pressable
               onPress={handleAddTracker}
               disabled={!newLabel.trim()}
-              style={[styles.addBtn, { backgroundColor: colors.amber, opacity: newLabel.trim() ? 1 : 0.5 }]}
+              style={[styles.addBtn, { backgroundColor: colors.brand, opacity: newLabel.trim() ? 1 : 0.45 }]}
             >
-              <Ionicons name="add" size={20} color="#1E1B18" />
+              <Ionicons name="add" size={22} color="#FFFFFF" />
             </Pressable>
           </View>
 
           {loading && !refreshing ? (
             <ActivityIndicator color={colors.brand} style={{ marginVertical: 20 }} />
+          ) : data.trackers.length === 0 ? (
+            <Text style={[styles.emptyText, { color: colors.textMuted }]}>
+              Belum ada tracker. Tambahkan satu di atas.
+            </Text>
           ) : (
             data.trackers.map((t) => (
               <View
@@ -220,13 +246,18 @@ export default function FocusShieldScreen() {
               >
                 <View style={styles.trackerTop}>
                   <Text style={[styles.trackerLabel, { color: colors.text }]}>{t.label}</Text>
-                  <Pressable
-                    onPress={() => confirmResetTracker(t)}
-                    style={[styles.resetChip, { borderColor: colors.border }]}
-                  >
-                    <Ionicons name="refresh" size={13} color={colors.textMuted} />
-                    <Text style={[styles.resetText, { color: colors.textMuted }]}>Reset</Text>
-                  </Pressable>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    <Pressable
+                      onPress={() => confirmResetTracker(t)}
+                      style={[styles.resetChip, { borderColor: colors.border }]}
+                    >
+                      <Ionicons name="refresh" size={13} color={colors.textMuted} />
+                      <Text style={[styles.resetText, { color: colors.textMuted }]}>Reset</Text>
+                    </Pressable>
+                    <Pressable onPress={() => confirmDeleteTracker(t)} hitSlop={8}>
+                      <Ionicons name="trash-outline" size={16} color={colors.textMuted} />
+                    </Pressable>
+                  </View>
                 </View>
                 <View style={styles.trackerStats}>
                   <View>
@@ -241,10 +272,9 @@ export default function FocusShieldScreen() {
               </View>
             ))
           )}
-        </View>
+        </SurfaceCard>
 
-        {/* Riwayat Log Pengalihan */}
-        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+        <SurfaceCard>
           <Text style={[styles.cardTitle, { color: colors.text }]}>Catatan Pengalihan Terbaru</Text>
           {data.recent_urges.length === 0 ? (
             <Text style={[styles.emptyText, { color: colors.textMuted }]}>
@@ -255,19 +285,25 @@ export default function FocusShieldScreen() {
               <View key={u.id} style={[styles.logRow, { borderBottomColor: colors.border }]}>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.logAction, { color: colors.text }]}>{u.action_taken}</Text>
-                  <Text style={[styles.logMeta, { color: colors.textMuted }]}>Pemicu: {u.trigger_tag}</Text>
+                  <Text style={[styles.logMeta, { color: colors.textMuted }]}>
+                    Pemicu: {u.trigger_tag}
+                  </Text>
                 </View>
-                <Text style={{ fontSize: 12, fontWeight: "700", color: u.survived ? colors.leaf : colors.danger }}>
+                <Text
+                  style={[
+                    styles.logStatus,
+                    { color: u.survived ? colors.leaf : colors.danger },
+                  ]}
+                >
                   {u.survived ? "Bertahan" : "Reset"}
                 </Text>
               </View>
             ))
           )}
-        </View>
+        </SurfaceCard>
       </ScrollView>
 
-      {/* Modal Countdown 5 Menit */}
-      <Modal visible={modalOpen} animationType="slide" transparent>
+      <Modal visible={modalOpen} animationType="slide" transparent statusBarTranslucent>
         <View style={styles.modalBackdrop}>
           <View style={[styles.modalCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
             <View style={styles.modalHeader}>
@@ -277,10 +313,19 @@ export default function FocusShieldScreen() {
               </Pressable>
             </View>
 
-            <Text style={[styles.timerText, { color: colors.brand }]}>{formatClock(secondsLeft)}</Text>
+            <Text style={[styles.timerText, { color: colors.brand }]}>
+              {formatClock(secondsLeft)}
+            </Text>
 
-            <View style={[styles.challengeBox, { backgroundColor: `${colors.amber}22`, borderColor: colors.amber }]}>
-              <Text style={[styles.challengeLabel, { color: colors.textMuted }]}>TANTANGAN FISIK SEKARANG</Text>
+            <View
+              style={[
+                styles.challengeBox,
+                { backgroundColor: `${colors.amber}22`, borderColor: colors.amber },
+              ]}
+            >
+              <Text style={[styles.challengeLabel, { color: colors.textMuted }]}>
+                TANTANGAN FISIK SEKARANG
+              </Text>
               <Text style={[styles.challengeText, { color: colors.text }]}>{challenge}</Text>
             </View>
 
@@ -300,7 +345,12 @@ export default function FocusShieldScreen() {
                       },
                     ]}
                   >
-                    <Text style={{ fontSize: 12, fontWeight: "700", color: active ? "#FFFFFF" : colors.text }}>
+                    <Text
+                      style={[
+                        styles.triggerText,
+                        { color: active ? "#FFFFFF" : colors.text },
+                      ]}
+                    >
                       {tag}
                     </Text>
                   </Pressable>
@@ -308,20 +358,19 @@ export default function FocusShieldScreen() {
               })}
             </View>
 
-            <Pressable
-              disabled={savingUrge}
+            <GradientButton
+              title="Berhasil Lewati (Simpan Log)"
+              icon="checkmark-circle"
+              loading={savingUrge}
               onPress={() => handleSaveUrge(true)}
-              style={[styles.saveBtn, { backgroundColor: colors.leaf }]}
-            >
-              <Text style={styles.saveBtnText}>Berhasil Lewati (Simpan Log)</Text>
-            </Pressable>
+            />
 
             <Pressable
               disabled={savingUrge}
               onPress={() => handleSaveUrge(false)}
               style={[styles.failBtn, { borderColor: colors.border }]}
             >
-              <Text style={{ fontSize: 13, fontWeight: "700", color: colors.danger }}>
+              <Text style={[styles.failBtnText, { color: colors.danger }]}>
                 Terlewat &amp; Reset Tracker
               </Text>
             </Pressable>
@@ -335,48 +384,41 @@ export default function FocusShieldScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   container: { padding: 16, paddingBottom: 32, gap: 14 },
-  title: { fontSize: 24, fontWeight: "800" },
-  subtitle: { fontSize: 13, marginTop: -8 },
-  urgeBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    borderRadius: RADII.lg,
-    padding: 18,
-  },
-  urgeBtnTitle: { color: "#FFFFFF", fontSize: 16, fontWeight: "800" },
-  urgeBtnSub: { color: "rgba(255,255,255,0.88)", fontSize: 12, marginTop: 2 },
-  errorBox: { borderRadius: RADII.sm, padding: 12 },
-  errorText: { fontSize: 13, fontWeight: "600" },
-  card: { borderRadius: RADII.lg, borderWidth: 1, padding: 16, gap: 12 },
-  cardTitle: { fontSize: 17, fontWeight: "700" },
+  urgeBtn: { flexDirection: "row", alignItems: "center", gap: 12, borderRadius: RADII.lg, padding: 18 },
+  urgeIconCircle: { width: 42, height: 42, borderRadius: 14, backgroundColor: "rgba(255,255,255,0.2)", alignItems: "center", justifyContent: "center" },
+  urgeBtnTitle: { fontFamily: FONTS.extrabold, color: "#FFFFFF", fontSize: 16 },
+  urgeBtnSub: { fontFamily: FONTS.regular, color: "rgba(255,255,255,0.9)", fontSize: 12, marginTop: 2 },
+  errorBox: { borderRadius: RADII.md, padding: 12 },
+  errorText: { fontFamily: FONTS.semibold, fontSize: 13 },
+  cardTitle: { fontFamily: FONTS.bold, fontSize: 16 },
   addRow: { flexDirection: "row", gap: 8 },
-  input: { flex: 1, borderWidth: 1, borderRadius: RADII.md, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14 },
-  addBtn: { width: 44, borderRadius: RADII.md, alignItems: "center", justifyContent: "center" },
+  input: { flex: 1, borderWidth: 1, borderRadius: RADII.md, paddingHorizontal: 14, paddingVertical: 11, fontFamily: FONTS.medium, fontSize: 14 },
+  addBtn: { width: 46, borderRadius: RADII.md, alignItems: "center", justifyContent: "center" },
   trackerBox: { borderWidth: 1, borderRadius: RADII.md, padding: 14, gap: 10 },
   trackerTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  trackerLabel: { fontSize: 15, fontWeight: "700", flex: 1 },
+  trackerLabel: { fontFamily: FONTS.bold, fontSize: 15, flex: 1 },
   resetChip: { flexDirection: "row", alignItems: "center", gap: 4, borderWidth: 1, borderRadius: RADII.pill, paddingHorizontal: 10, paddingVertical: 4 },
-  resetText: { fontSize: 11, fontWeight: "600" },
+  resetText: { fontFamily: FONTS.semibold, fontSize: 11 },
   trackerStats: { flexDirection: "row", justifyContent: "space-between" },
-  statLabel: { fontSize: 11 },
-  statVal: { fontSize: 22, fontWeight: "800", marginTop: 2 },
-  emptyText: { fontSize: 13, fontStyle: "italic" },
+  statLabel: { fontFamily: FONTS.regular, fontSize: 11 },
+  statVal: { fontFamily: FONTS.extrabold, fontSize: 22, marginTop: 2 },
+  emptyText: { fontFamily: FONTS.regular, fontSize: 13, fontStyle: "italic" },
   logRow: { flexDirection: "row", alignItems: "center", paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth },
-  logAction: { fontSize: 13, fontWeight: "600" },
-  logMeta: { fontSize: 11, marginTop: 2 },
-  modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.55)", justifyContent: "center", padding: 18 },
+  logAction: { fontFamily: FONTS.semibold, fontSize: 13 },
+  logMeta: { fontFamily: FONTS.regular, fontSize: 11, marginTop: 2 },
+  logStatus: { fontFamily: FONTS.bold, fontSize: 12 },
+  modalBackdrop: { flex: 1, backgroundColor: "rgba(10,9,11,0.65)", justifyContent: "center", padding: 18 },
   modalCard: { borderRadius: RADII.lg, borderWidth: 1, padding: 20, gap: 12 },
   modalHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  modalTitle: { fontSize: 18, fontWeight: "800" },
-  timerText: { fontSize: 48, fontWeight: "800", textAlign: "center", marginVertical: 4 },
+  modalTitle: { fontFamily: FONTS.extrabold, fontSize: 18 },
+  timerText: { fontFamily: FONTS.extrabold, fontSize: 48, textAlign: "center", marginVertical: 4 },
   challengeBox: { borderWidth: 1, borderRadius: RADII.md, padding: 14 },
-  challengeLabel: { fontSize: 10, fontWeight: "800", letterSpacing: 0.7 },
-  challengeText: { fontSize: 17, fontWeight: "800", marginTop: 4 },
-  label: { fontSize: 12, fontWeight: "600" },
+  challengeLabel: { fontFamily: FONTS.extrabold, fontSize: 10, letterSpacing: 0.7 },
+  challengeText: { fontFamily: FONTS.extrabold, fontSize: 17, marginTop: 4 },
+  label: { fontFamily: FONTS.semibold, fontSize: 12 },
   triggerWrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   triggerChip: { borderWidth: 1, borderRadius: RADII.pill, paddingHorizontal: 12, paddingVertical: 7 },
-  saveBtn: { borderRadius: RADII.md, paddingVertical: 14, alignItems: "center", marginTop: 4 },
-  saveBtnText: { color: "#FFFFFF", fontSize: 14, fontWeight: "800" },
+  triggerText: { fontFamily: FONTS.bold, fontSize: 12 },
   failBtn: { borderWidth: 1, borderRadius: RADII.md, paddingVertical: 11, alignItems: "center" },
+  failBtnText: { fontFamily: FONTS.bold, fontSize: 13 },
 });

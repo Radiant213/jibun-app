@@ -1,4 +1,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+  <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+  <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+  <uses-permission android:name="android.permission.VIBRATE" />
+  <uses-permission android:name="android.permission.WAKE_LOCK" />
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
+
   <queries>
     <package android:name="com.google.android.youtube" />
   </queries>
@@ -16,5 +26,24 @@
         android:name="android.accessibilityservice"
         android:resource="@xml/jibun_shield_accessibility" />
     </service>
+
+    <activity
+      android:name="expo.modules.jibunshield.JibunBlockActivity"
+      android:excludeFromRecents="true"
+      android:exported="false"
+      android:launchMode="singleTop"
+      android:screenOrientation="portrait"
+      android:theme="@style/JibunBlockTheme" />
+
+    <receiver
+      android:name="expo.modules.jibunshield.JibunAlarmReceiver"
+      android:enabled="true"
+      android:exported="false" />
+
+    <service
+      android:name="expo.modules.jibunshield.JibunAlarmService"
+      android:enabled="true"
+      android:exported="false"
+      android:foregroundServiceType="mediaPlayback" />
   </application>
 </manifest>
