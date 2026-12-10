@@ -34,9 +34,21 @@ async fn main() {
         .await
         .expect("Gagal koneksi atau menjalankan migrasi database");
 
+    let raw_origins: Vec<String> = cors_origin
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.trim_end_matches('/').to_string())
+        .collect();
+    let public_origin = raw_origins
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "http://localhost:8080".to_string());
+
     let state = db::AppState {
         db: pool,
         jwt_secret,
+        public_origin,
         google_client_id,
         google_client_secret,
         smtp_email,
@@ -69,6 +81,14 @@ async fn main() {
         .route("/api/auth/register", post(handlers::register))
         .route("/api/auth/login", post(handlers::login))
         .route("/api/auth/google", post(handlers::google_auth))
+        .route(
+            "/api/auth/google/mobile-start",
+            get(handlers::google_mobile_start),
+        )
+        .route(
+            "/api/auth/google/mobile-callback",
+            get(handlers::google_mobile_callback),
+        )
         .route("/api/auth/forgot-password", post(handlers::forgot_password))
         .route("/api/auth/reset-password", post(handlers::reset_password))
         .route("/api/auth/me", get(handlers::me))

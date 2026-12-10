@@ -110,28 +110,32 @@ internal object ShieldStore {
   }
 
   fun isUsageAccessGranted(context: Context): Boolean {
-    val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
-    val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-      appOps.unsafeCheckOpNoThrow(
-        AppOpsManager.OPSTR_GET_USAGE_STATS,
-        Process.myUid(),
-        context.packageName
-      )
-    } else {
-      @Suppress("DEPRECATION")
-      appOps.checkOpNoThrow(
-        AppOpsManager.OPSTR_GET_USAGE_STATS,
-        Process.myUid(),
-        context.packageName
-      )
-    }
+    return try {
+      val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
+      val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        appOps.unsafeCheckOpNoThrow(
+          AppOpsManager.OPSTR_GET_USAGE_STATS,
+          Process.myUid(),
+          context.packageName
+        )
+      } else {
+        @Suppress("DEPRECATION")
+        appOps.checkOpNoThrow(
+          AppOpsManager.OPSTR_GET_USAGE_STATS,
+          Process.myUid(),
+          context.packageName
+        )
+      }
 
-    if (mode == AppOpsManager.MODE_ALLOWED) return true
-    if (mode == AppOpsManager.MODE_DEFAULT) {
-      return context.checkCallingOrSelfPermission("android.permission.PACKAGE_USAGE_STATS") ==
-        PackageManager.PERMISSION_GRANTED
+      if (mode == AppOpsManager.MODE_ALLOWED) return true
+      if (mode == AppOpsManager.MODE_DEFAULT) {
+        return context.checkCallingOrSelfPermission(android.Manifest.permission.PACKAGE_USAGE_STATS) ==
+          PackageManager.PERMISSION_GRANTED
+      }
+      false
+    } catch (_: Exception) {
+      false
     }
-    return false
   }
 
   fun isAccessibilityEnabled(context: Context): Boolean {
@@ -161,66 +165,70 @@ internal object ShieldStore {
 
   fun getTodayYoutubeMinutes(context: Context): Int {
     if (!isUsageAccessGranted(context)) return 0
-    val usageManager = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
-      ?: return 0
+    return try {
+      val usageManager = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+        ?: return 0
 
-    val cal = Calendar.getInstance().apply {
-      set(Calendar.HOUR_OF_DAY, 0)
-      set(Calendar.MINUTE, 0)
-      set(Calendar.SECOND, 0)
-      set(Calendar.MILLISECOND, 0)
-    }
-    val startOfDay = cal.timeInMillis
-    val now = System.currentTimeMillis()
-    if (now <= startOfDay) return 0
+      val cal = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+      }
+      val startOfDay = cal.timeInMillis
+      val now = System.currentTimeMillis()
+      if (now <= startOfDay) return 0
 
-    // Menghitung sesi foreground YouTube hari ini via UsageEvents agar akurat secara real-time.
-    val events = usageManager.queryEvents(startOfDay, now) ?: return 0
-    val event = UsageEvents.Event()
-    val activeClasses = HashSet<String>()
-    var sessionStart = -1L
-    var totalForegroundMs = 0L
+      // Menghitung sesi foreground YouTube hari ini via UsageEvents agar akurat secara real-time.
+      val events = usageManager.queryEvents(startOfDay, now) ?: return 0
+      val event = UsageEvents.Event()
+      val activeClasses = HashSet<String>()
+      var sessionStart = -1L
+      var totalForegroundMs = 0L
 
-    val resumedType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-      UsageEvents.Event.ACTIVITY_RESUMED
-    } else {
-      @Suppress("DEPRECATION")
-      UsageEvents.Event.MOVE_TO_FOREGROUND
-    }
-    val pausedType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-      UsageEvents.Event.ACTIVITY_PAUSED
-    } else {
-      @Suppress("DEPRECATION")
-      UsageEvents.Event.MOVE_TO_BACKGROUND
-    }
+      val resumedType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        UsageEvents.Event.ACTIVITY_RESUMED
+      } else {
+        @Suppress("DEPRECATION")
+        UsageEvents.Event.MOVE_TO_FOREGROUND
+      }
+      val pausedType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        UsageEvents.Event.ACTIVITY_PAUSED
+      } else {
+        @Suppress("DEPRECATION")
+        UsageEvents.Event.MOVE_TO_BACKGROUND
+      }
 
-    while (events.hasNextEvent()) {
-      events.getNextEvent(event)
-      if (event.packageName != YOUTUBE_PACKAGE) continue
+      while (events.hasNextEvent()) {
+        events.getNextEvent(event)
+        if (event.packageName != YOUTUBE_PACKAGE) continue
 
-      val className = event.className ?: YOUTUBE_PACKAGE
-      when (event.eventType) {
-        resumedType -> {
-          if (activeClasses.isEmpty()) {
-            sessionStart = event.timeStamp
+        val className = event.className ?: YOUTUBE_PACKAGE
+        when (event.eventType) {
+          resumedType -> {
+            if (activeClasses.isEmpty()) {
+              sessionStart = event.timeStamp
+            }
+            activeClasses.add(className)
           }
-          activeClasses.add(className)
-        }
-        pausedType -> {
-          activeClasses.remove(className)
-          if (activeClasses.isEmpty() && sessionStart > 0L) {
-            totalForegroundMs += (event.timeStamp - sessionStart).coerceAtLeast(0L)
-            sessionStart = -1L
+          pausedType -> {
+            activeClasses.remove(className)
+            if (activeClasses.isEmpty() && sessionStart > 0L) {
+              totalForegroundMs += (event.timeStamp - sessionStart).coerceAtLeast(0L)
+              sessionStart = -1L
+            }
           }
         }
       }
-    }
 
-    if (activeClasses.isNotEmpty() && sessionStart > 0L) {
-      totalForegroundMs += (now - sessionStart).coerceAtLeast(0L)
-    }
+      if (activeClasses.isNotEmpty() && sessionStart > 0L) {
+        totalForegroundMs += (now - sessionStart).coerceAtLeast(0L)
+      }
 
-    return (totalForegroundMs / 60_000L).toInt().coerceAtLeast(0)
+      (totalForegroundMs / 60_000L).toInt().coerceAtLeast(0)
+    } catch (_: Exception) {
+      0
+    }
   }
 
   private fun sanitizeTime(raw: String?, fallback: String): String {

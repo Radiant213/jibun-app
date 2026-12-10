@@ -11,6 +11,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { Ionicons } from "@expo/vector-icons";
 import JibunLogo from "../components/JibunLogo";
 import { loginUser } from "../lib/api";
 import { useAuth } from "../lib/AuthContext";
@@ -19,11 +20,12 @@ import { RADII } from "../theme";
 
 export default function LoginScreen({ navigation }) {
   const { colors } = useTheme();
-  const { applySession } = useAuth();
+  const { applySession, loginWithGoogle } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
 
   const handleLogin = async () => {
     if (!email.trim() || !password) return;
@@ -38,6 +40,20 @@ export default function LoginScreen({ navigation }) {
       setLoading(false);
     }
   };
+
+  const handleGoogleLogin = async () => {
+    setGoogleLoading(true);
+    setError("");
+    try {
+      await loginWithGoogle();
+    } catch (err) {
+      setError(err.message || "Gagal masuk dengan Google.");
+    } finally {
+      setGoogleLoading(false);
+    }
+  };
+
+  const busy = loading || googleLoading;
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.bg }]}>
@@ -88,16 +104,46 @@ export default function LoginScreen({ navigation }) {
 
             <Pressable
               onPress={handleLogin}
-              disabled={loading || !email.trim() || !password}
+              disabled={busy || !email.trim() || !password}
               style={({ pressed }) => [
                 styles.primaryBtn,
-                { backgroundColor: colors.brand, opacity: loading || !email.trim() || !password ? 0.55 : pressed ? 0.88 : 1 },
+                { backgroundColor: colors.brand, opacity: busy || !email.trim() || !password ? 0.55 : pressed ? 0.88 : 1 },
               ]}
             >
               {loading ? (
                 <ActivityIndicator color="#FFFFFF" />
               ) : (
                 <Text style={styles.primaryBtnText}>Masuk</Text>
+              )}
+            </Pressable>
+
+            <View style={styles.dividerRow}>
+              <View style={[styles.dividerLine, { backgroundColor: colors.border }]} />
+              <Text style={[styles.dividerText, { color: colors.textMuted }]}>atau</Text>
+              <View style={[styles.dividerLine, { backgroundColor: colors.border }]} />
+            </View>
+
+            <Pressable
+              onPress={handleGoogleLogin}
+              disabled={busy}
+              style={({ pressed }) => [
+                styles.googleBtn,
+                {
+                  backgroundColor: colors.bg,
+                  borderColor: colors.border,
+                  opacity: busy ? 0.55 : pressed ? 0.82 : 1,
+                },
+              ]}
+            >
+              {googleLoading ? (
+                <ActivityIndicator size="small" color={colors.brand} />
+              ) : (
+                <>
+                  <Ionicons name="logo-google" size={18} color={colors.brand} />
+                  <Text style={[styles.googleBtnText, { color: colors.text }]}>
+                    Lanjutkan dengan Google
+                  </Text>
+                </>
               )}
             </Pressable>
 
@@ -143,6 +189,19 @@ const styles = StyleSheet.create({
     marginTop: 18,
   },
   primaryBtnText: { color: "#FFFFFF", fontSize: 15, fontWeight: "700" },
+  dividerRow: { flexDirection: "row", alignItems: "center", gap: 10, marginVertical: 14 },
+  dividerLine: { flex: 1, height: 1 },
+  dividerText: { fontSize: 12, fontWeight: "600" },
+  googleBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: RADII.md,
+    paddingVertical: 13,
+  },
+  googleBtnText: { fontSize: 14, fontWeight: "700" },
   linkBtn: { marginTop: 16, alignItems: "center" },
   linkText: { fontSize: 13 },
 });

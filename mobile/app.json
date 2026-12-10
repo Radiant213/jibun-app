@@ -2,6 +2,7 @@
   "expo": {
     "name": "Jibun",
     "slug": "jibun",
+    "scheme": "jibun",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -20,10 +21,8 @@
         "android.permission.POST_NOTIFICATIONS"
       ],
       "adaptiveIcon": {
-        "backgroundColor": "#FCF9F5",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
+        "backgroundColor": "#121113",
+        "foregroundImage": "./assets/adaptive-icon.png"
       }
     },
     "web": {
@@ -37,13 +36,24 @@
         {
           "android": {
             "minSdkVersion": 26,
-            "compileSdkVersion": 35,
+            "compileSdkVersion": 37,
             "targetSdkVersion": 35
           }
         }
       ],
       "react-native-health-connect",
-      "expo-notifications"
+      "expo-notifications",
+      "expo-font",
+      "expo-web-browser",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#121113",
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 200,
+          "resizeMode": "contain"
+        }
+      ]
     ],
     "extra": {
       "eas": {

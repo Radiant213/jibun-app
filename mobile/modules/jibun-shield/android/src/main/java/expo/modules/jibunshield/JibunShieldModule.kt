@@ -36,8 +36,12 @@ class JibunShieldModule : Module() {
       val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
       }
-      context.startActivity(intent)
-      true
+      try {
+        context.startActivity(intent)
+        true
+      } catch (_: Exception) {
+        false
+      }
     }
 
     AsyncFunction("isUsageAccessGranted") {
@@ -53,13 +57,18 @@ class JibunShieldModule : Module() {
       }
       try {
         context.startActivity(targeted)
+        true
       } catch (_: Exception) {
         val fallback = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
           addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(fallback)
+        try {
+          context.startActivity(fallback)
+          true
+        } catch (_: Exception) {
+          false
+        }
       }
-      true
     }
 
     AsyncFunction("activateEmergencyUnlock") { minutes: Int ->

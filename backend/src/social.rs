@@ -481,6 +481,8 @@ pub async fn nudge_friend(
                     "title": title,
                     "body": nudge_body,
                     "sound": "default",
+                    "channelId": "jibun-reminders",
+                    "priority": "high",
                 });
                 match http
                     .post("https://exp.host/--/api/v2/push/send")

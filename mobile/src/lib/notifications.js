@@ -65,8 +65,9 @@ function getReminderIdentifiers(item) {
   return item.weekdays.map((day) => `jibun-reminder-${item.id}-${day}`);
 }
 
-export async function ensureNotificationPermission() {
-  if (Platform.OS === "android") {
+export async function initNotificationChannel() {
+  if (Platform.OS !== "android") return;
+  try {
     await Notifications.setNotificationChannelAsync(CHANNEL_ID, {
       name: "Pengingat Rutin Jibun",
       importance: Notifications.AndroidImportance.HIGH,
@@ -74,7 +75,13 @@ export async function ensureNotificationPermission() {
       vibrationPattern: [0, 250, 250, 250],
       lightColor: "#F0544F",
     });
+  } catch {
+    // Abaikan jika dipanggil di lingkungan tanpa native notifications
   }
+}
+
+export async function ensureNotificationPermission() {
+  await initNotificationChannel();
 
   const { status: existing } = await Notifications.getPermissionsAsync();
   let finalStatus = existing;

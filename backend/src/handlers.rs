@@ -1,7 +1,7 @@
 use argon2::password_hash::rand_core::{OsRng, RngCore};
 use axum::{
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{header, StatusCode},
     response::IntoResponse,
     Json,
 };
@@ -17,9 +17,9 @@ use crate::{
     models::{
         AuthResponse, CalendarEvent, CalendarEventsResponse, CalendarRangeQuery,
         CalendarTodayResponse, CheckinPayload, CheckinResponse, CreateHabitPayload,
-        ForgotPasswordPayload, GoogleAuthPayload, Habit, HabitLog, LoginPayload, PushTokenPayload,
-        RegisterPayload, ResetPasswordPayload, ScheduleItem, UnifiedCalendarEvent,
-        UpdateProfilePayload, User, UserRow,
+        ForgotPasswordPayload, GoogleAuthPayload, GoogleMobileCallbackQuery, Habit, HabitLog,
+        LoginPayload, PushTokenPayload, RegisterPayload, ResetPasswordPayload, ScheduleItem,
+        UnifiedCalendarEvent, UpdateProfilePayload, User, UserRow,
     },
 };
 
@@ -97,6 +97,14 @@ async fn exchange_google_code(
     state: &AppState,
     code: &str,
 ) -> Result<(GoogleTokenResponse, GoogleUserInfo), ApiError> {
+    exchange_google_code_with_redirect(state, code, "postmessage").await
+}
+
+async fn exchange_google_code_with_redirect(
+    state: &AppState,
+    code: &str,
+    redirect_uri: &str,
+) -> Result<(GoogleTokenResponse, GoogleUserInfo), ApiError> {
     if state.google_client_id.is_empty() || state.google_client_secret.is_empty() {
         return Err((
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -119,7 +127,7 @@ async fn exchange_google_code(
             ("code", code),
             ("client_id", state.google_client_id.as_str()),
             ("client_secret", state.google_client_secret.as_str()),
-            ("redirect_uri", "postmessage"),
+            ("redirect_uri", redirect_uri),
             ("grant_type", "authorization_code"),
         ])
         .send()
@@ -369,17 +377,17 @@ pub async fn login(
     Ok(Json(AuthResponse { token, user }))
 }
 
-pub async fn google_auth(
-    State(state): State<AppState>,
-    Json(payload): Json<GoogleAuthPayload>,
-) -> Result<Json<AuthResponse>, ApiError> {
-    let (google_tokens, info) = exchange_google_code(&state, &payload.code).await?;
-
+async fn upsert_google_user(
+    state: &AppState,
+    google_tokens: GoogleTokenResponse,
+    info: GoogleUserInfo,
+) -> Result<(User, String), ApiError> {
     let email = info.email.trim().to_lowercase();
     let display_name = info
         .name
         .filter(|n| !n.trim().is_empty())
         .unwrap_or_else(|| email.split('@').next().unwrap_or("Pengguna").to_string());
+    let fallback_username = generate_default_username(&email);
 
     let existing = sqlx::query_as::<_, User>(
         r#"
@@ -405,9 +413,10 @@ pub async fn google_auth(
             UPDATE users
             SET google_id = $1,
                 google_email = $2,
-                avatar_url = COALESCE($3, avatar_url),
-                google_refresh_token = COALESCE($4, google_refresh_token)
-            WHERE id = $5
+                username = COALESCE(username, $3),
+                avatar_url = COALESCE($4, avatar_url),
+                google_refresh_token = COALESCE($5, google_refresh_token)
+            WHERE id = $6
             RETURNING
                 id, name, email, username, google_email,
                 (google_refresh_token IS NOT NULL) AS google_connected,
@@ -417,6 +426,7 @@ pub async fn google_auth(
         )
         .bind(&info.sub)
         .bind(&email)
+        .bind(&fallback_username)
         .bind(&info.picture)
         .bind(&google_tokens.refresh_token)
         .bind(u.id)
@@ -424,7 +434,6 @@ pub async fn google_auth(
         .await
         .map_err(internal_error)?
     } else {
-        let default_username = generate_default_username(&email);
         sqlx::query_as::<_, User>(
             r#"
             INSERT INTO users (name, email, username, google_id, google_email, google_refresh_token, avatar_url)
@@ -438,7 +447,7 @@ pub async fn google_auth(
         )
         .bind(&display_name)
         .bind(&email)
-        .bind(&default_username)
+        .bind(&fallback_username)
         .bind(&info.sub)
         .bind(&email)
         .bind(&google_tokens.refresh_token)
@@ -449,8 +458,71 @@ pub async fn google_auth(
     };
 
     let token = auth::create_token(user.id, &state.jwt_secret).map_err(internal_error)?;
+    Ok((user, token))
+}
 
+fn mobile_redirect_302(location: impl Into<String>) -> (StatusCode, [(header::HeaderName, String); 1]) {
+    (StatusCode::FOUND, [(header::LOCATION, location.into())])
+}
+
+pub async fn google_auth(
+    State(state): State<AppState>,
+    Json(payload): Json<GoogleAuthPayload>,
+) -> Result<Json<AuthResponse>, ApiError> {
+    let (google_tokens, info) = exchange_google_code(&state, &payload.code).await?;
+    let (user, token) = upsert_google_user(&state, google_tokens, info).await?;
     Ok(Json(AuthResponse { token, user }))
+}
+
+pub async fn google_mobile_start(State(state): State<AppState>) -> impl IntoResponse {
+    if state.google_client_id.is_empty() || state.google_client_secret.is_empty() {
+        return mobile_redirect_302("jibun://auth-callback?error=auth_failed");
+    }
+
+    let redirect_uri = format!("{}/api/auth/google/mobile-callback", state.public_origin);
+    let Ok(url) = reqwest::Url::parse_with_params(
+        "https://accounts.google.com/o/oauth2/v2/auth",
+        &[
+            ("client_id", state.google_client_id.as_str()),
+            ("redirect_uri", redirect_uri.as_str()),
+            ("response_type", "code"),
+            (
+                "scope",
+                "openid email profile https://www.googleapis.com/auth/calendar.readonly",
+            ),
+            ("access_type", "offline"),
+            ("prompt", "consent"),
+        ],
+    ) else {
+        return mobile_redirect_302("jibun://auth-callback?error=auth_failed");
+    };
+
+    mobile_redirect_302(url.to_string())
+}
+
+pub async fn google_mobile_callback(
+    State(state): State<AppState>,
+    Query(query): Query<GoogleMobileCallbackQuery>,
+) -> impl IntoResponse {
+    if query.error.is_some() {
+        return mobile_redirect_302("jibun://auth-callback?error=auth_failed");
+    }
+
+    let Some(code) = query.code.as_deref().map(str::trim).filter(|c| !c.is_empty()) else {
+        return mobile_redirect_302("jibun://auth-callback?error=auth_failed");
+    };
+
+    let redirect_uri = format!("{}/api/auth/google/mobile-callback", state.public_origin);
+    let Ok((google_tokens, info)) =
+        exchange_google_code_with_redirect(&state, code, &redirect_uri).await
+    else {
+        return mobile_redirect_302("jibun://auth-callback?error=auth_failed");
+    };
+
+    match upsert_google_user(&state, google_tokens, info).await {
+        Ok((_, token)) => mobile_redirect_302(format!("jibun://auth-callback?token={}", token)),
+        Err(_) => mobile_redirect_302("jibun://auth-callback?error=auth_failed"),
+    }
 }
 
 pub async fn forgot_password(

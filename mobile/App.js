@@ -10,7 +10,10 @@ import JibunLogo from "./src/components/JibunLogo";
 import { savePushToken } from "./src/lib/api";
 import { AuthProvider, useAuth } from "./src/lib/AuthContext";
 import { autoSyncOnAppOpen } from "./src/lib/healthSync";
-import { registerExpoPushTokenIfPossible } from "./src/lib/notifications";
+import {
+  initNotificationChannel,
+  registerExpoPushTokenIfPossible,
+} from "./src/lib/notifications";
 import { ThemeProvider, useTheme } from "./src/lib/ThemeContext";
 import LoginScreen from "./src/screens/LoginScreen";
 import RegisterScreen from "./src/screens/RegisterScreen";
@@ -110,6 +113,10 @@ function ProfileStackScreen() {
 function RootNavigator() {
   const { colors, isDark } = useTheme();
   const { user, loading } = useAuth();
+
+  useEffect(() => {
+    initNotificationChannel();
+  }, []);
 
   useEffect(() => {
     if (!user?.id) return undefined;

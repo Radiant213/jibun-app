@@ -72,6 +72,12 @@ pub struct GoogleAuthPayload {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct GoogleMobileCallbackQuery {
+    pub code: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct ForgotPasswordPayload {
     pub email: String,
 }

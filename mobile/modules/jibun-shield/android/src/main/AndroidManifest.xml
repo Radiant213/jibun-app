@@ -1,4 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <queries>
+    <package android:name="com.google.android.youtube" />
+  </queries>
+
   <application>
     <service
       android:name="expo.modules.jibunshield.JibunShieldAccessibilityService"

@@ -6,6 +6,7 @@ use sqlx::{postgres::PgPoolOptions, PgPool};
 pub struct AppState {
     pub db: PgPool,
     pub jwt_secret: String,
+    pub public_origin: String,
     pub google_client_id: String,
     pub google_client_secret: String,
     pub smtp_email: String,
