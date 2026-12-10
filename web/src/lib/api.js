@@ -1,5 +1,5 @@
 const rawApiUrl = (import.meta.env.VITE_API_URL ?? "http://localhost:8080").trim();
-const API_URL = rawApiUrl.replace(/\/+$/, "").replace(/\/api$/, "");
+export const API_URL = rawApiUrl.replace(/\/+$/, "").replace(/\/api$/, "");
 const TOKEN_KEY = "jibun:token";
 
 export function getToken() {
@@ -103,6 +103,47 @@ export function updateProfile(payload) {
   return request("/api/auth/profile", {
     method: "PATCH",
     body: JSON.stringify(payload),
+  });
+}
+
+export async function uploadAvatar(file) {
+  const token = getToken();
+  const form = new FormData();
+  form.append("avatar", file);
+
+  const res = await fetch(`${API_URL}/api/auth/avatar`, {
+    method: "POST",
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    body: form,
+  });
+
+  if (res.status === 401) {
+    clearAuthToken();
+    window.location.replace("/login");
+    throw new Error("Sesi berakhir, silakan login kembali.");
+  }
+
+  if (!res.ok) {
+    let message = `Upload gagal (${res.status})`;
+    try {
+      const data = await res.json();
+      if (data?.error) message = data.error;
+    } catch {
+      /* ignore */
+    }
+    throw new Error(message);
+  }
+
+  return res.json();
+}
+
+export function changePassword({ current_password, new_password }) {
+  return request("/api/auth/change-password", {
+    method: "POST",
+    body: JSON.stringify({
+      ...(current_password ? { current_password } : {}),
+      new_password,
+    }),
   });
 }
 

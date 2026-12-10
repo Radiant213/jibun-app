@@ -8,6 +8,7 @@ import CustomSelect from "../components/CustomSelect";
 import HealthQuickCard from "../components/HealthQuickCard";
 import HomeResetCard from "../components/HomeResetCard";
 import ProtocolCard from "../components/ProtocolCard";
+import UserAvatar from "../components/UserAvatar";
 import { Empty, PageHeader } from "../components/ui";
 import {
   fetchCalendarEvents, fetchGoals, fetchTasks, fetchTransactions,
@@ -142,6 +143,10 @@ export default function DashboardPage() {
             </Link>
             <Link to="/tasks" className="btn btn-ghost text-xs">
               <ListTodo size={14} className="text-amber-500" /> + Tugas
+            </Link>
+            <Link to="/settings" className="btn btn-ghost !py-1.5 !pl-1.5 !pr-3 text-xs">
+              <UserAvatar name={user?.name || "P"} avatarUrl={user?.avatar_url} size="xs" />
+              <span className="max-w-[110px] truncate">{user?.name || "Profil"}</span>
             </Link>
           </div>
         }

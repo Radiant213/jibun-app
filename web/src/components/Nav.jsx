@@ -7,6 +7,7 @@ import {
 import { useAuth } from "../lib/AuthContext";
 import { cn } from "../lib/utils";
 import JibunLogo from "./JibunLogo";
+import UserAvatar from "./UserAvatar";
 
 export default function Nav() {
   const { pathname } = useLocation();
@@ -121,21 +122,18 @@ export default function Nav() {
               <Zap size={13} /> {user?.total_xp ?? 0} XP
             </span>
           </div>
-          <div className="mb-1 flex items-center gap-2.5 px-3 py-1.5">
-            {user?.avatar_url ? (
-              <img src={user.avatar_url} alt={profile} className="h-7 w-7 shrink-0 rounded-full object-cover ring-2 ring-coral/60" />
-            ) : (
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand to-gold text-xs font-bold text-white">
-                {profile.slice(0, 1).toUpperCase()}
-              </span>
-            )}
+          <Link
+            to="/settings"
+            className="mb-1 flex items-center gap-2.5 rounded-xl px-3 py-1.5 transition-colors hover:bg-orange-50/70 dark:hover:bg-orange-950/25"
+          >
+            <UserAvatar name={profile} avatarUrl={user?.avatar_url} size="sm" className="ring-2 ring-coral/60" />
             <div className="min-w-0">
               <p className="truncate text-xs font-semibold text-ink">{profile}</p>
               <p className="truncate text-[10px] text-muted">
                 {user?.username ? `@${user.username}` : user?.email || "Mode Aktif"}
               </p>
             </div>
-          </div>
+          </Link>
           <button
             type="button"
             onClick={handleLogout}
@@ -146,6 +144,27 @@ export default function Nav() {
           </button>
         </div>
       </aside>
+
+      <header className="sticky top-0 z-20 flex items-center justify-between border-b border-line/70 bg-surface/90 px-4 py-2.5 backdrop-blur-md md:hidden">
+        <Link to="/" className="flex items-center gap-2">
+          <JibunLogo className="h-7 w-7" />
+          <span className="font-display text-lg font-bold tracking-tight">Jibun</span>
+        </Link>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={dark ? "Aktifkan mode terang" : "Aktifkan mode gelap"}
+            className="rounded-xl border border-line bg-paper/70 p-2 text-muted"
+          >
+            {dark ? <Sun size={15} className="text-gold" /> : <Moon size={15} />}
+          </button>
+          <Link to="/settings" className="flex items-center gap-1.5 rounded-full border border-line bg-paper/80 py-0.5 pl-0.5 pr-2.5 text-xs font-medium">
+            <UserAvatar name={profile} avatarUrl={user?.avatar_url} size="xs" />
+            <span className="max-w-[90px] truncate">{profile}</span>
+          </Link>
+        </div>
+      </header>
 
       <nav className="fixed inset-x-0 bottom-0 z-20 flex overflow-x-auto border-t border-line bg-surface/95 px-2 py-1.5 backdrop-blur-md md:hidden">
         {items.map(({ href, label, icon: Icon }) => (

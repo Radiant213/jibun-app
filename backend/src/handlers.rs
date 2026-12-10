@@ -1,8 +1,9 @@
 use std::collections::HashSet;
+use std::path::{Path as FsPath, PathBuf};
 
 use argon2::password_hash::rand_core::{OsRng, RngCore};
 use axum::{
-    extract::{Path, Query, State},
+    extract::{Multipart, Path, Query, State},
     http::{header, StatusCode},
     response::IntoResponse,
     Json,
@@ -18,10 +19,10 @@ use crate::{
     email, gamification,
     models::{
         AuthResponse, CalendarEvent, CalendarEventsResponse, CalendarRangeQuery,
-        CalendarTodayResponse, CheckinPayload, CheckinResponse, CreateHabitPayload,
-        ForgotPasswordPayload, GoogleAuthPayload, GoogleMobileCallbackQuery, Habit, HabitLog,
-        LoginPayload, PushTokenPayload, RegisterPayload, ResetPasswordPayload, ScheduleItem,
-        UnifiedCalendarEvent, UpdateProfilePayload, User, UserRow,
+        CalendarTodayResponse, ChangePasswordPayload, CheckinPayload, CheckinResponse,
+        CreateHabitPayload, ForgotPasswordPayload, GoogleAuthPayload, GoogleMobileCallbackQuery,
+        Habit, HabitLog, LoginPayload, PushTokenPayload, RegisterPayload, ResetPasswordPayload,
+        ScheduleItem, UnifiedCalendarEvent, UpdateProfilePayload, User, UserRow,
     },
 };
 
@@ -456,7 +457,8 @@ pub async fn register(
         RETURNING
             id, name, email, username, google_email,
             (google_refresh_token IS NOT NULL) AS google_connected,
-            avatar_url, preferences, total_xp, current_streak,
+            avatar_url, bio, (password_hash IS NOT NULL) AS has_password,
+            preferences, total_xp, current_streak,
             longest_streak, streak_freezes, last_active_date, created_at
         "#,
     )
@@ -484,7 +486,8 @@ pub async fn login(
         SELECT
             id, name, email, password_hash, username, google_email,
             (google_refresh_token IS NOT NULL) AS google_connected,
-            avatar_url, preferences, total_xp, current_streak,
+            avatar_url, bio, (password_hash IS NOT NULL) AS has_password,
+            preferences, total_xp, current_streak,
             longest_streak, streak_freezes, last_active_date, created_at
         FROM users
         WHERE email = $1
@@ -526,6 +529,8 @@ pub async fn login(
         google_email: row.google_email,
         google_connected: row.google_connected,
         avatar_url: row.avatar_url,
+        bio: row.bio,
+        has_password: row.has_password,
         preferences: row.preferences,
         total_xp: row.total_xp,
         current_streak: row.current_streak,
@@ -557,7 +562,8 @@ async fn upsert_google_user(
         SELECT
             id, name, email, username, google_email,
             (google_refresh_token IS NOT NULL) AS google_connected,
-            avatar_url, preferences, total_xp, current_streak,
+            avatar_url, bio, (password_hash IS NOT NULL) AS has_password,
+            preferences, total_xp, current_streak,
             longest_streak, streak_freezes, last_active_date, created_at
         FROM users
         WHERE google_id = $1 OR email = $2
@@ -577,13 +583,17 @@ async fn upsert_google_user(
             SET google_id = $1,
                 google_email = $2,
                 username = COALESCE(username, $3),
-                avatar_url = COALESCE($4, avatar_url),
+                avatar_url = CASE
+                    WHEN avatar_url LIKE '/api/%' THEN avatar_url
+                    ELSE COALESCE($4, avatar_url)
+                END,
                 google_refresh_token = COALESCE($5, google_refresh_token)
             WHERE id = $6
             RETURNING
                 id, name, email, username, google_email,
                 (google_refresh_token IS NOT NULL) AS google_connected,
-                avatar_url, preferences, total_xp, current_streak,
+                avatar_url, bio, (password_hash IS NOT NULL) AS has_password,
+                preferences, total_xp, current_streak,
                 longest_streak, streak_freezes, last_active_date, created_at
             "#,
         )
@@ -604,7 +614,8 @@ async fn upsert_google_user(
             RETURNING
                 id, name, email, username, google_email,
                 (google_refresh_token IS NOT NULL) AS google_connected,
-                avatar_url, preferences, total_xp, current_streak,
+                avatar_url, bio, (password_hash IS NOT NULL) AS has_password,
+                preferences, total_xp, current_streak,
                 longest_streak, streak_freezes, last_active_date, created_at
             "#,
         )
@@ -817,7 +828,8 @@ pub async fn me(auth: AuthUser, State(state): State<AppState>) -> Result<Json<Us
         SELECT
             id, name, email, username, google_email,
             (google_refresh_token IS NOT NULL) AS google_connected,
-            avatar_url, preferences, total_xp, current_streak,
+            avatar_url, bio, (password_hash IS NOT NULL) AS has_password,
+            preferences, total_xp, current_streak,
             longest_streak, streak_freezes, last_active_date, created_at
         FROM users
         WHERE id = $1
@@ -888,6 +900,21 @@ pub async fn update_profile(
         None => None,
     };
 
+    let has_bio = payload.bio.is_some();
+    let next_bio = match payload.bio {
+        Some(raw) => {
+            let trimmed = raw.trim().to_string();
+            if trimmed.chars().count() > 160 {
+                return Err((
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "error": "Bio maksimal 160 karakter" })),
+                ));
+            }
+            if trimmed.is_empty() { None } else { Some(trimmed) }
+        }
+        None => None,
+    };
+
     let user = sqlx::query_as::<_, User>(
         r#"
         UPDATE users
@@ -896,24 +923,248 @@ pub async fn update_profile(
             preferences = CASE
                 WHEN $3::jsonb IS NOT NULL THEN COALESCE(preferences, '{}'::jsonb) || $3::jsonb
                 ELSE preferences
+            END,
+            bio = CASE
+                WHEN $4 THEN $5
+                ELSE bio
             END
-        WHERE id = $4
+        WHERE id = $6
         RETURNING
             id, name, email, username, google_email,
             (google_refresh_token IS NOT NULL) AS google_connected,
-            avatar_url, preferences, total_xp, current_streak,
+            avatar_url, bio, (password_hash IS NOT NULL) AS has_password,
+            preferences, total_xp, current_streak,
             longest_streak, streak_freezes, last_active_date, created_at
         "#,
     )
     .bind(next_name)
     .bind(next_username)
     .bind(payload.preferences)
+    .bind(has_bio)
+    .bind(next_bio)
     .bind(auth.user_id)
     .fetch_one(&state.db)
     .await
     .map_err(internal_error)?;
 
     Ok(Json(user))
+}
+
+pub async fn change_password(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    Json(payload): Json<ChangePasswordPayload>,
+) -> Result<Json<Value>, ApiError> {
+    if payload.new_password.chars().count() < 8 {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Password baru minimal 8 karakter" })),
+        ));
+    }
+
+    let existing_hash: Option<String> =
+        sqlx::query_scalar("SELECT password_hash FROM users WHERE id = $1")
+            .bind(auth.user_id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(internal_error)?
+            .flatten();
+
+    if let Some(hash) = existing_hash {
+        let current = payload.current_password.as_deref().unwrap_or("");
+        if current.is_empty() || !auth::verify_password(current, &hash) {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "Password saat ini tidak cocok" })),
+            ));
+        }
+    }
+
+    let new_hash = auth::hash_password(&payload.new_password).map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("Gagal memproses password: {}", e) })),
+        )
+    })?;
+
+    sqlx::query("UPDATE users SET password_hash = $1 WHERE id = $2")
+        .bind(&new_hash)
+        .bind(auth.user_id)
+        .execute(&state.db)
+        .await
+        .map_err(internal_error)?;
+
+    Ok(Json(json!({
+        "ok": true,
+        "has_password": true,
+        "message": "Password berhasil disimpan"
+    })))
+}
+
+fn avatar_upload_dir() -> PathBuf {
+    if let Ok(custom) = std::env::var("UPLOAD_DIR") {
+        let trimmed = custom.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed).join("avatars");
+        }
+    }
+    if FsPath::new("/app").exists() {
+        PathBuf::from("/app/uploads/avatars")
+    } else {
+        PathBuf::from("uploads/avatars")
+    }
+}
+
+fn detect_avatar_ext(content_type: Option<&str>, file_name: Option<&str>) -> Option<&'static str> {
+    if let Some(mime) = content_type.map(|m| m.trim().to_lowercase()) {
+        if mime == "image/jpeg" || mime == "image/jpg" {
+            return Some("jpg");
+        }
+        if mime == "image/png" {
+            return Some("png");
+        }
+        if mime == "image/webp" {
+            return Some("webp");
+        }
+    }
+    if let Some(name) = file_name {
+        if let Some(ext) = name.rsplit('.').next().map(|s| s.trim().to_lowercase()) {
+            return match ext.as_str() {
+                "jpg" | "jpeg" => Some("jpg"),
+                "png" => Some("png"),
+                "webp" => Some("webp"),
+                _ => None,
+            };
+        }
+    }
+    None
+}
+
+fn mime_for_avatar_filename(filename: &str) -> Option<&'static str> {
+    let lower = filename.to_lowercase();
+    if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        Some("image/jpeg")
+    } else if lower.ends_with(".png") {
+        Some("image/png")
+    } else if lower.ends_with(".webp") {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+pub async fn upload_avatar(
+    auth: AuthUser,
+    State(state): State<AppState>,
+    mut multipart: Multipart,
+) -> Result<Json<Value>, ApiError> {
+    const MAX_AVATAR_BYTES: usize = 3 * 1024 * 1024;
+
+    let mut uploaded: Option<(Vec<u8>, &'static str)> = None;
+    while let Some(field) = multipart.next_field().await.map_err(|err| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": format!("Gagal membaca file upload: {}", err) })),
+        )
+    })? {
+        if field.name() != Some("avatar") {
+            continue;
+        }
+        let content_type = field.content_type().map(|s| s.to_string());
+        let file_name = field.file_name().map(|s| s.to_string());
+        let Some(ext) = detect_avatar_ext(content_type.as_deref(), file_name.as_deref()) else {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "Format foto harus JPG, PNG, atau WebP" })),
+            ));
+        };
+
+        let bytes = field.bytes().await.map_err(|err| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": format!("Gagal membaca isi file: {}", err) })),
+            )
+        })?;
+        if bytes.is_empty() {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "File foto kosong" })),
+            ));
+        }
+        if bytes.len() > MAX_AVATAR_BYTES {
+            return Err((
+                StatusCode::PAYLOAD_TOO_LARGE,
+                Json(json!({ "error": "Ukuran foto maksimal 3 MB" })),
+            ));
+        }
+        uploaded = Some((bytes.to_vec(), ext));
+        break;
+    }
+
+    let Some((bytes, ext)) = uploaded else {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Field 'avatar' tidak ditemukan" })),
+        ));
+    };
+
+    let dir = avatar_upload_dir();
+    tokio::fs::create_dir_all(&dir).await.map_err(internal_error)?;
+
+    let filename = format!("{}_{}.{}", auth.user_id, Utc::now().timestamp_millis(), ext);
+    let dest_path = dir.join(&filename);
+    tokio::fs::write(&dest_path, &bytes)
+        .await
+        .map_err(internal_error)?;
+
+    let avatar_url = format!("/api/uploads/avatars/{}", filename);
+    sqlx::query("UPDATE users SET avatar_url = $1 WHERE id = $2")
+        .bind(&avatar_url)
+        .bind(auth.user_id)
+        .execute(&state.db)
+        .await
+        .map_err(internal_error)?;
+
+    // Hapus file avatar lokal lama milik user ini agar hemat ruang disk.
+    let prefix = format!("{}_", auth.user_id);
+    if let Ok(mut entries) = tokio::fs::read_dir(&dir).await {
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with(&prefix) && name != filename {
+                let _ = tokio::fs::remove_file(entry.path()).await;
+            }
+        }
+    }
+
+    Ok(Json(json!({ "avatar_url": avatar_url })))
+}
+
+pub async fn serve_avatar(Path(filename): Path<String>) -> impl IntoResponse {
+    let valid_chars = !filename.is_empty()
+        && !filename.contains("..")
+        && filename
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.');
+    let Some(mime) = mime_for_avatar_filename(&filename) else {
+        return (StatusCode::NOT_FOUND, "Not found").into_response();
+    };
+    if !valid_chars {
+        return (StatusCode::BAD_REQUEST, "Invalid filename").into_response();
+    }
+
+    let path = avatar_upload_dir().join(&filename);
+    match tokio::fs::read(&path).await {
+        Ok(bytes) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, mime),
+                (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(_) => (StatusCode::NOT_FOUND, "Avatar not found").into_response(),
+    }
 }
 
 pub async fn save_push_token(
@@ -983,7 +1234,8 @@ pub async fn connect_google_calendar(
         RETURNING
             id, name, email, username, google_email,
             (google_refresh_token IS NOT NULL) AS google_connected,
-            avatar_url, preferences, total_xp, current_streak,
+            avatar_url, bio, (password_hash IS NOT NULL) AS has_password,
+            preferences, total_xp, current_streak,
             longest_streak, streak_freezes, last_active_date, created_at
         "#,
     )

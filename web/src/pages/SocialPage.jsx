@@ -4,6 +4,7 @@ import {
   AtSign, Bell, Check, Flame, Hand, Search, Trophy, UserPlus, Users, X, Zap,
 } from "lucide-react";
 import { Empty, PageHeader } from "../components/ui";
+import UserAvatar from "../components/UserAvatar";
 import {
   acceptFriend, deleteFriend, fetchSocialOverview, nudgeFriend, requestFriend, searchUsers,
 } from "../lib/api";
@@ -171,18 +172,14 @@ export default function SocialPage() {
                       <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface text-xs font-bold">
                         {idx + 1}
                       </span>
-                      {entry.avatar_url ? (
-                        <img src={entry.avatar_url} alt={entry.name} className="h-8 w-8 shrink-0 rounded-full object-cover" />
-                      ) : (
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand to-gold text-xs font-bold text-white">
-                          {entry.name.slice(0, 1).toUpperCase()}
-                        </span>
-                      )}
+                      <UserAvatar name={entry.name} avatarUrl={entry.avatar_url} size="md" />
                       <div className="min-w-0">
                         <p className="truncate font-semibold">
                           {entry.name} {entry.is_me && <span className="text-[11px] text-brand dark:text-coral">(Kamu)</span>}
                         </p>
-                        <p className="truncate text-xs text-muted">@{entry.username || "—"}</p>
+                        <p className="truncate text-xs text-muted">
+                          @{entry.username || "—"}{entry.bio ? ` • ${entry.bio}` : ""}
+                        </p>
                       </div>
                     </div>
                     <div className="shrink-0 text-right text-xs">
@@ -210,8 +207,11 @@ export default function SocialPage() {
                 {overview.nudges.map((n) => (
                   <li key={n.id} className="rounded-xl border border-line bg-paper/70 px-3 py-2.5 text-xs">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-ink">
-                        {n.sender_name} {n.sender_username ? `(@${n.sender_username})` : ""}
+                      <span className="inline-flex min-w-0 items-center gap-2 font-semibold text-ink">
+                        <UserAvatar name={n.sender_name} avatarUrl={n.sender_avatar} size="xs" />
+                        <span className="truncate">
+                          {n.sender_name} {n.sender_username ? `(@${n.sender_username})` : ""}
+                        </span>
                       </span>
                       <span className="text-[10px] text-muted">
                         {new Date(n.created_at).toLocaleString("id-ID", {
@@ -253,11 +253,14 @@ export default function SocialPage() {
               <ul className="space-y-2 pt-2">
                 {results.map((u) => (
                   <li key={u.id} className="flex items-center justify-between gap-3 rounded-2xl border border-line bg-paper/70 px-3.5 py-2.5 text-sm">
-                    <div className="min-w-0">
-                      <p className="truncate font-semibold">{u.name}</p>
-                      <p className="truncate text-xs text-muted">
-                        @{u.username} · {u.current_streak}h streak · {u.total_xp} XP
-                      </p>
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <UserAvatar name={u.name} avatarUrl={u.avatar_url} size="md" />
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold">{u.name}</p>
+                        <p className="truncate text-xs text-muted">
+                          @{u.username} · {u.current_streak}h streak · {u.total_xp} XP
+                        </p>
+                      </div>
                     </div>
                     <button
                       type="button"
@@ -279,9 +282,12 @@ export default function SocialPage() {
               </h2>
               {overview.incoming_requests.map((f) => (
                 <div key={f.id} className="flex items-center justify-between gap-3 rounded-2xl bg-paper/80 px-4 py-3">
-                  <div>
-                    <p className="text-sm font-semibold">{f.name}</p>
-                    <p className="text-xs text-muted">@{f.username || "—"}</p>
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <UserAvatar name={f.name} avatarUrl={f.avatar_url} size="md" />
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold">{f.name}</p>
+                      <p className="truncate text-xs text-muted">@{f.username || "—"}</p>
+                    </div>
                   </div>
                   <div className="flex gap-1.5">
                     <button type="button" onClick={() => handleAccept(f.id)} className="btn btn-primary px-3 py-1.5 text-xs">
@@ -329,14 +335,8 @@ export default function SocialPage() {
                 {overview.friends.map((f) => (
                   <article key={f.id} className="rounded-2xl border border-line bg-paper/60 p-4">
                     <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2.5">
-                        {f.avatar_url ? (
-                          <img src={f.avatar_url} alt={f.name} className="h-10 w-10 shrink-0 rounded-full object-cover" />
-                        ) : (
-                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand to-gold font-display text-sm font-bold text-white">
-                            {f.name.slice(0, 1).toUpperCase()}
-                          </span>
-                        )}
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <UserAvatar name={f.name} avatarUrl={f.avatar_url} size="lg" />
                         <div className="min-w-0">
                           <h3 className="truncate text-sm font-bold">{f.name}</h3>
                           <p className="truncate text-xs text-muted">@{f.username || "—"}</p>
@@ -346,6 +346,7 @@ export default function SocialPage() {
                         <Flame size={12} /> {f.current_streak}h
                       </span>
                     </div>
+                    {f.bio && <p className="mt-2 line-clamp-2 text-xs text-muted">{f.bio}</p>}
 
                     <div className="mt-3 flex items-center justify-between gap-2">
                       <button

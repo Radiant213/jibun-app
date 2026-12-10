@@ -9,6 +9,7 @@ mod social;
 mod wellness;
 
 use axum::{
+    extract::DefaultBodyLimit,
     http::{header, HeaderValue, Method},
     routing::{delete, get, patch, post},
     Router,
@@ -93,6 +94,12 @@ async fn main() {
         .route("/api/auth/reset-password", post(handlers::reset_password))
         .route("/api/auth/me", get(handlers::me))
         .route("/api/auth/profile", patch(handlers::update_profile))
+        .route("/api/auth/change-password", post(handlers::change_password))
+        .route(
+            "/api/auth/avatar",
+            post(handlers::upload_avatar).layer(DefaultBodyLimit::max(4 * 1024 * 1024)),
+        )
+        .route("/api/uploads/avatars/:filename", get(handlers::serve_avatar))
         .route("/api/auth/push-token", post(handlers::save_push_token))
         .route("/api/calendar/connect", post(handlers::connect_google_calendar))
         .route("/api/calendar/today", get(handlers::calendar_today))

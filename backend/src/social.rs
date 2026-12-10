@@ -43,7 +43,7 @@ pub async fn search_users(
     let pattern = format!("%{}%", term);
     let users = sqlx::query_as::<_, PublicUserSummary>(
         r#"
-        SELECT id, name, username, avatar_url, current_streak, total_xp
+        SELECT id, name, username, avatar_url, bio, current_streak, total_xp
         FROM users
         WHERE id <> $1
           AND username IS NOT NULL
@@ -68,7 +68,7 @@ pub async fn request_friend(
 ) -> Result<(StatusCode, Json<FriendshipItem>), ApiError> {
     let target = if let Some(uid) = payload.user_id {
         sqlx::query_as::<_, PublicUserSummary>(
-            "SELECT id, name, username, avatar_url, current_streak, total_xp FROM users WHERE id = $1",
+            "SELECT id, name, username, avatar_url, bio, current_streak, total_xp FROM users WHERE id = $1",
         )
         .bind(uid)
         .fetch_optional(&state.db)
@@ -83,7 +83,7 @@ pub async fn request_friend(
             ));
         }
         sqlx::query_as::<_, PublicUserSummary>(
-            "SELECT id, name, username, avatar_url, current_streak, total_xp FROM users WHERE LOWER(username) = $1",
+            "SELECT id, name, username, avatar_url, bio, current_streak, total_xp FROM users WHERE LOWER(username) = $1",
         )
         .bind(&clean)
         .fetch_optional(&state.db)
@@ -152,6 +152,7 @@ pub async fn request_friend(
                     name: target.name,
                     username: target.username,
                     avatar_url: target.avatar_url,
+                    bio: target.bio,
                     current_streak: target.current_streak,
                     total_xp: target.total_xp,
                 }),
@@ -187,6 +188,7 @@ pub async fn request_friend(
             name: target.name,
             username: target.username,
             avatar_url: target.avatar_url,
+            bio: target.bio,
             current_streak: target.current_streak,
             total_xp: target.total_xp,
         }),
@@ -209,7 +211,7 @@ pub async fn accept_friend(
           AND u.id = f.requester_id
         RETURNING
             f.id, f.status, f.created_at,
-            u.id AS friend_id, u.name, u.username, u.avatar_url, u.current_streak, u.total_xp
+            u.id AS friend_id, u.name, u.username, u.avatar_url, u.bio, u.current_streak, u.total_xp
         "#,
     )
     .bind(friendship_id)
@@ -260,7 +262,7 @@ pub async fn social_overview(
         r#"
         SELECT
             f.id, f.status, f.created_at,
-            u.id AS friend_id, u.name, u.username, u.avatar_url, u.current_streak, u.total_xp
+            u.id AS friend_id, u.name, u.username, u.avatar_url, u.bio, u.current_streak, u.total_xp
         FROM friendships f
         JOIN users u
           ON u.id = CASE WHEN f.requester_id = $1 THEN f.addressee_id ELSE f.requester_id END
@@ -278,7 +280,7 @@ pub async fn social_overview(
         r#"
         SELECT
             f.id, f.status, f.created_at,
-            u.id AS friend_id, u.name, u.username, u.avatar_url, u.current_streak, u.total_xp
+            u.id AS friend_id, u.name, u.username, u.avatar_url, u.bio, u.current_streak, u.total_xp
         FROM friendships f
         JOIN users u ON u.id = f.requester_id
         WHERE f.addressee_id = $1 AND f.status = 'pending'
@@ -294,7 +296,7 @@ pub async fn social_overview(
         r#"
         SELECT
             f.id, f.status, f.created_at,
-            u.id AS friend_id, u.name, u.username, u.avatar_url, u.current_streak, u.total_xp
+            u.id AS friend_id, u.name, u.username, u.avatar_url, u.bio, u.current_streak, u.total_xp
         FROM friendships f
         JOIN users u ON u.id = f.addressee_id
         WHERE f.requester_id = $1 AND f.status = 'pending'
@@ -334,6 +336,7 @@ pub async fn social_overview(
             u.name,
             u.username,
             u.avatar_url,
+            u.bio,
             u.current_streak,
             u.total_xp,
             COALESCE(SUM(GREATEST(x.amount, 0)), 0)::BIGINT AS xp_7d,

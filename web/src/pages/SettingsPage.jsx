@@ -2,22 +2,30 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useGoogleLogin } from "@react-oauth/google";
 import {
-  CalendarDays, Download, FileSpreadsheet, LogOut, Moon, Save, Sun, Upload, User,
+  CalendarDays, Camera, Download, FileSpreadsheet, KeyRound, LogOut, Moon, Save, ShieldCheck,
+  Sun, Upload, User,
 } from "lucide-react";
+import UserAvatar from "../components/UserAvatar";
 import { PageHeader } from "../components/ui";
-import { connectGoogleCalendar, updateProfile } from "../lib/api";
+import {
+  changePassword, connectGoogleCalendar, updateProfile, uploadAvatar,
+} from "../lib/api";
 import { useAuth } from "../lib/AuthContext";
 import {
   exportAllJsonFromApi, exportTasksCsvFromApi, exportTransactionsCsvFromApi, importAllJsonToApi,
 } from "../lib/backup";
 
+const MAX_AVATAR_BYTES = 3 * 1024 * 1024;
+
 export default function SettingsPage() {
   const navigate = useNavigate();
   const { user, setUser, refreshUser, logout } = useAuth();
   const fileRef = useRef(null);
+  const avatarInputRef = useRef(null);
 
   const [name, setName] = useState(user?.name || "");
   const [username, setUsername] = useState(user?.username || "");
+  const [bio, setBio] = useState(user?.bio || "");
   const [showSnbt, setShowSnbt] = useState(Boolean(user?.preferences?.show_snbt));
   const [theme, setTheme] = useState(() => {
     try {
@@ -27,13 +35,20 @@ export default function SettingsPage() {
     }
   });
   const [saving, setSaving] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [busyExport, setBusyExport] = useState(false);
+
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [savingPassword, setSavingPassword] = useState(false);
   const [msg, setMsg] = useState(null);
 
   useEffect(() => {
     if (!user) return;
     setName(user.name || "");
     setUsername(user.username || "");
+    setBio(user.bio || "");
     setShowSnbt(Boolean(user.preferences?.show_snbt));
   }, [user]);
 
@@ -57,6 +72,33 @@ export default function SettingsPage() {
     window.dispatchEvent(new Event("jibun:theme-change"));
   };
 
+  const handleAvatarSelected = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    if (!["image/jpeg", "image/jpg", "image/png", "image/webp"].includes(file.type)) {
+      setMsg({ ok: false, text: "Format foto harus JPG, PNG, atau WebP." });
+      return;
+    }
+    if (file.size > MAX_AVATAR_BYTES) {
+      setMsg({ ok: false, text: "Ukuran foto profil maksimal 3 MB." });
+      return;
+    }
+
+    setUploadingAvatar(true);
+    setMsg(null);
+    try {
+      const res = await uploadAvatar(file);
+      setUser((prev) => (prev ? { ...prev, avatar_url: res.avatar_url } : prev));
+      setMsg({ ok: true, text: "Foto profil berhasil diperbarui!" });
+    } catch (err) {
+      setMsg({ ok: false, text: err.message || "Gagal mengunggah foto profil." });
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
+
   const handleSaveProfile = async (e) => {
     e.preventDefault();
     setSaving(true);
@@ -65,6 +107,7 @@ export default function SettingsPage() {
       const updated = await updateProfile({
         name: name.trim(),
         username: username.trim(),
+        bio: bio.trim(),
         preferences: { show_snbt: showSnbt },
       });
       setUser(updated);
@@ -73,6 +116,41 @@ export default function SettingsPage() {
       setMsg({ ok: false, text: err.message || "Gagal menyimpan profil." });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleChangePassword = async (e) => {
+    e.preventDefault();
+    setMsg(null);
+
+    if (newPassword.length < 8) {
+      setMsg({ ok: false, text: "Password baru minimal 8 karakter." });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setMsg({ ok: false, text: "Konfirmasi password baru tidak cocok." });
+      return;
+    }
+    if (user?.has_password && !currentPassword) {
+      setMsg({ ok: false, text: "Masukkan password saat ini terlebih dahulu." });
+      return;
+    }
+
+    setSavingPassword(true);
+    try {
+      const res = await changePassword({
+        current_password: user?.has_password ? currentPassword : null,
+        new_password: newPassword,
+      });
+      setUser((prev) => (prev ? { ...prev, has_password: true } : prev));
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setMsg({ ok: true, text: res.message || "Password berhasil disimpan!" });
+    } catch (err) {
+      setMsg({ ok: false, text: err.message || "Gagal memperbarui password." });
+    } finally {
+      setSavingPassword(false);
     }
   };
 
@@ -146,8 +224,8 @@ export default function SettingsPage() {
   return (
     <>
       <PageHeader
-        title="Pengaturan & Backup"
-        subtitle="Kelola profil, @username unik, preferensi mode belajar, Google Calendar, dan backup data."
+        title="Profil & Pengaturan"
+        subtitle="Kelola foto profil, @username unik, bio, keamanan password, Google Calendar, dan backup data."
       />
 
       {msg && (
@@ -157,11 +235,41 @@ export default function SettingsPage() {
       )}
 
       <div className="grid gap-4 md:grid-cols-2">
-        {/* Profil & Preferensi */}
+        {/* Kartu Profil Saya */}
         <form onSubmit={handleSaveProfile} className="card space-y-4">
           <h2 className="flex items-center gap-2 text-lg font-semibold">
-            <User size={18} /> Profil &amp; Preferensi
+            <User size={18} /> Profil Saya
           </h2>
+
+          {/* Avatar Upload & Preview */}
+          <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-line bg-paper/60 p-3.5">
+            <UserAvatar
+              name={name || user?.name || "P"}
+              avatarUrl={user?.avatar_url}
+              size="xl"
+              className="ring-4 ring-coral/30"
+            />
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <p className="truncate text-sm font-semibold text-ink">{name || user?.name || "Pengguna"}</p>
+              <p className="text-xs text-muted">Format JPG, PNG, atau WebP • Maks. 3 MB</p>
+              <button
+                type="button"
+                disabled={uploadingAvatar}
+                onClick={() => avatarInputRef.current?.click()}
+                className="btn btn-ghost !py-1.5 text-xs"
+              >
+                <Camera size={14} className="text-brand" />
+                {uploadingAvatar ? "Mengunggah..." : "Ganti Foto"}
+              </button>
+              <input
+                ref={avatarInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="hidden"
+                onChange={handleAvatarSelected}
+              />
+            </div>
+          </div>
 
           <div>
             <label htmlFor="p-name" className="label">Display Name</label>
@@ -182,10 +290,26 @@ export default function SettingsPage() {
               className="input"
               value={username}
               onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ""))}
-              placeholder="mis. radit_code"
+              placeholder="mis. galang_code"
               minLength={3}
               maxLength={24}
               required
+            />
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between">
+              <label htmlFor="p-bio" className="label">Bio Singkat</label>
+              <span className="text-[11px] text-muted">{bio.length}/160</span>
+            </div>
+            <textarea
+              id="p-bio"
+              rows={2}
+              maxLength={160}
+              className="input resize-none"
+              value={bio}
+              onChange={(e) => setBio(e.target.value)}
+              placeholder="Ceritakan target atau fokus utamamu saat ini..."
             />
           </div>
 
@@ -244,8 +368,78 @@ export default function SettingsPage() {
           </div>
         </form>
 
-        {/* Google Calendar & Backup */}
+        {/* Kolom Kanan: Keamanan Password, Google Calendar, Backup */}
         <div className="space-y-4">
+          <form onSubmit={handleChangePassword} className="card space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="flex items-center gap-2 text-lg font-semibold">
+                <KeyRound size={18} className="text-brand" /> Keamanan &amp; Password
+              </h2>
+              <span className="chip text-[11px]">
+                <ShieldCheck size={12} className="mr-1 inline text-leaf" />
+                {user?.has_password ? "Password Aktif" : "Belum Ada Password"}
+              </span>
+            </div>
+
+            {!user?.has_password && (
+              <p className="rounded-xl border border-amber-300/60 bg-amber-400/15 px-3 py-2 text-xs text-ink">
+                Akun ini masuk lewat Google dan belum punya password lokal. Kamu bisa mengatur password sekarang agar bisa login via email juga.
+              </p>
+            )}
+
+            {user?.has_password && (
+              <div>
+                <label htmlFor="pw-curr" className="label">Password Saat Ini</label>
+                <input
+                  id="pw-curr"
+                  type="password"
+                  className="input"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  placeholder="••••••••"
+                  required
+                />
+              </div>
+            )}
+
+            <div>
+              <label htmlFor="pw-new" className="label">Password Baru (min. 8 karakter)</label>
+              <input
+                id="pw-new"
+                type="password"
+                minLength={8}
+                className="input"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="Minimal 8 karakter"
+                required
+              />
+            </div>
+
+            <div>
+              <label htmlFor="pw-conf" className="label">Konfirmasi Password Baru</label>
+              <input
+                id="pw-conf"
+                type="password"
+                minLength={8}
+                className="input"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Ulangi password baru"
+                required
+              />
+            </div>
+
+            <button type="submit" disabled={savingPassword} className="btn btn-primary w-full">
+              <KeyRound size={15} />
+              {savingPassword
+                ? "Menyimpan..."
+                : user?.has_password
+                  ? "Ubah Password"
+                  : "Atur Password"}
+            </button>
+          </form>
+
           <section className="card space-y-3">
             <h2 className="flex items-center gap-2 text-lg font-semibold">
               <CalendarDays size={18} className="text-sky" /> Integrasi Google Calendar

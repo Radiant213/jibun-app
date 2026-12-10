@@ -1,3 +1,18 @@
+import { API_URL } from "./api";
+
+export function resolveAvatarUrl(avatarUrl) {
+  if (!avatarUrl || typeof avatarUrl !== "string") return "";
+  const clean = avatarUrl.trim();
+  if (!clean) return "";
+  if (/^https?:\/\//i.test(clean) || clean.startsWith("data:") || clean.startsWith("blob:")) {
+    return clean;
+  }
+  if (clean.startsWith("/")) {
+    return `${API_URL}${clean}`;
+  }
+  return clean;
+}
+
 export const pad = (n) => String(n).padStart(2, "0");
 
 export const dateKey = (d = new Date()) =>

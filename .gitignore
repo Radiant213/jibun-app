@@ -10,3 +10,5 @@ web/node_modules/
 web/dist/
 _reference/node_modules/
 _reference/.next/
+uploads/
+backend/uploads/

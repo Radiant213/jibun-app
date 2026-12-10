@@ -12,6 +12,8 @@ pub struct User {
     pub google_email: Option<String>,
     pub google_connected: bool,
     pub avatar_url: Option<String>,
+    pub bio: Option<String>,
+    pub has_password: bool,
     pub preferences: Value,
     pub total_xp: i32,
     pub current_streak: i32,
@@ -32,6 +34,8 @@ pub struct UserRow {
     pub google_email: Option<String>,
     pub google_connected: bool,
     pub avatar_url: Option<String>,
+    pub bio: Option<String>,
+    pub has_password: bool,
     pub preferences: Value,
     pub total_xp: i32,
     pub current_streak: i32,
@@ -58,7 +62,14 @@ pub struct LoginPayload {
 pub struct UpdateProfilePayload {
     pub name: Option<String>,
     pub username: Option<String>,
+    pub bio: Option<String>,
     pub preferences: Option<Value>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ChangePasswordPayload {
+    pub current_password: Option<String>,
+    pub new_password: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -570,6 +581,7 @@ pub struct PublicUserSummary {
     pub name: String,
     pub username: Option<String>,
     pub avatar_url: Option<String>,
+    pub bio: Option<String>,
     pub current_streak: i32,
     pub total_xp: i32,
 }
@@ -589,6 +601,7 @@ pub struct FriendshipItem {
     pub name: String,
     pub username: Option<String>,
     pub avatar_url: Option<String>,
+    pub bio: Option<String>,
     pub current_streak: i32,
     pub total_xp: i32,
 }
@@ -599,6 +612,7 @@ pub struct LeaderboardEntry {
     pub name: String,
     pub username: Option<String>,
     pub avatar_url: Option<String>,
+    pub bio: Option<String>,
     pub current_streak: i32,
     pub total_xp: i32,
     pub xp_7d: i64,
